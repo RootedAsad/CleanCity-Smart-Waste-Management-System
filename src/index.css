@@ -1,0 +1,25 @@
+@import '@fontsource/inter/400.css';
+@import '@fontsource/inter/500.css';
+@import '@fontsource/inter/600.css';
+@import '@fontsource/inter/700.css';
+@import '@fontsource/inter/800.css';
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html { scroll-behavior: smooth; }
+  body { @apply bg-page font-sans text-body antialiased; overflow-x: hidden; }
+  h1, h2, h3, h4 { @apply text-heading; }
+  :focus-visible { @apply outline-none ring-2 ring-brand ring-offset-2; }
+}
+@layer components {
+  .container-page { @apply mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8; }
+  .input { @apply w-full rounded-lg border border-line bg-surface px-3 py-2.5 text-sm text-heading placeholder:text-slate-400 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/30; }
+  .input-error { @apply border-red-500 focus:border-red-500 focus:ring-red-500/30; }
+  .card { @apply rounded-xl border border-line bg-surface shadow-card; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

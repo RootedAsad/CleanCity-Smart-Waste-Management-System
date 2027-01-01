@@ -1,0 +1,537 @@
+const mongoose = require("mongoose");
+const Complaint = require("../models/Complaint");
+const User = require("../models/User");
+const fs = require("fs/promises");
+const { processAndStoreImage, removeStoredImage, resolveStoredImage } = require("../utils/imageStorage");
+
+const VALID_STATUSES = ["pending", "verified", "assigned", "in_progress", "resolved", "rejected"];
+const VALID_WASTE_TYPES = [
+  "Household waste",
+  "Recyclables",
+  "Organic waste",
+  "Construction debris",
+  "Hazardous waste",
+  "Illegal dumping"
+];
+
+function isValidObjectId(value) {
+  return typeof value === "string"
+    && /^[a-f\d]{24}$/i.test(value)
+    && mongoose.Types.ObjectId.isValid(value);
+}
+
+function getPagination(query) {
+  const page = Math.max(1, Number.parseInt(query.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, Number.parseInt(query.limit, 10) || 10));
+  return { page, limit, skip: (page - 1) * limit };
+}
+
+const ALLOWED_TRANSITIONS = {
+  pending: ["verified", "rejected"],
+  verified: ["assigned", "rejected"],
+  assigned: ["in_progress", "rejected"],
+  in_progress: ["resolved", "rejected"],
+  resolved: [],
+  rejected: []
+};
+
+async function createComplaint(req, res, next) {
+  try {
+    if (!req.user || req.user.role !== "citizen") {
+      return res.status(403).json({
+        success: false,
+        message: "Only citizens can create complaints"
+      });
+    }
+
+    const { title, description, wasteType, image, location } = req.body || {};
+
+    if (!title || !description || !wasteType || !location) {
+      return res.status(400).json({
+        success: false,
+        message: "Title, description, waste type and location are required"
+      });
+    }
+
+    const complaint = await Complaint.create({
+      citizen: req.user._id,
+      title,
+      description,
+      wasteType,
+      image,
+      location,
+      statusHistory: [{
+        status: "pending",
+        changedBy: req.user._id,
+        note: "Complaint submitted",
+        changedAt: new Date()
+      }]
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: "Complaint created successfully",
+      complaint
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function getMyComplaints(req, res, next) {
+  try {
+    if (!req.user || req.user.role !== "citizen") {
+      return res.status(403).json({
+        success: false,
+        message: "Citizen access required"
+      });
+    }
+
+    const { page, limit, skip } = getPagination(req.query);
+    const filter = { citizen: req.user._id };
+    const [complaints, total] = await Promise.all([
+      Complaint.find(filter)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit),
+      Complaint.countDocuments(filter)
+    ]);
+
+    return res.json({
+      success: true,
+      complaints,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit)
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function getComplaintById(req, res, next) {
+  try {
+    if (!req.user) {
+      return res.status(401).json({
+        success: false,
+        message: "Authentication required"
+      });
+    }
+
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid complaint ID"
+      });
+    }
+
+    const complaint = await Complaint.findById(req.params.id);
+    if (!complaint) {
+      return res.status(404).json({
+        success: false,
+        message: "Complaint not found"
+      });
+    }
+
+    const canAccessAll = req.user.role === "admin" || req.user.role === "collection_staff";
+    const belongsToCitizen = complaint.citizen.toString() === req.user._id.toString();
+
+    if (!canAccessAll && (!belongsToCitizen || req.user.role !== "citizen")) {
+      return res.status(403).json({
+        success: false,
+        message: "You do not have permission to access this complaint"
+      });
+    }
+
+    return res.json({
+      success: true,
+      complaint
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function getAllComplaints(req, res, next) {
+  try {
+    if (!req.user || req.user.role !== "admin") {
+      return res.status(403).json({
+        success: false,
+        message: "Admin access required"
+      });
+    }
+
+    const { page, limit, skip } = getPagination(req.query);
+    const filter = {};
+
+    if (req.query.status) {
+      if (!VALID_STATUSES.includes(req.query.status)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid complaint status"
+        });
+      }
+      filter.status = req.query.status;
+    }
+
+    if (req.query.wasteType) {
+      if (!VALID_WASTE_TYPES.includes(req.query.wasteType)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid waste type"
+        });
+      }
+      filter.wasteType = req.query.wasteType;
+    }
+
+    const [complaints, total] = await Promise.all([
+      Complaint.find(filter)
+        .populate("citizen", "name email")
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit),
+      Complaint.countDocuments(filter)
+    ]);
+
+    return res.json({
+      success: true,
+      complaints,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit)
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function assignComplaint(req, res, next) {
+  try {
+    if (!req.user || req.user.role !== "admin") {
+      return res.status(403).json({ success: false, message: "Admin access required" });
+    }
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: "Invalid complaint ID" });
+    }
+    if (!isValidObjectId(req.body?.staffId)) {
+      return res.status(400).json({ success: false, message: "A valid staff ID is required" });
+    }
+
+    const staff = await User.findOne({ _id: req.body.staffId, role: "collection_staff", isActive: true });
+    if (!staff) {
+      return res.status(404).json({ success: false, message: "Active collection staff member not found" });
+    }
+
+    const complaint = await Complaint.findById(req.params.id);
+    if (!complaint) {
+      return res.status(404).json({ success: false, message: "Complaint not found" });
+    }
+
+    complaint.assignedTo = staff._id;
+    complaint.status = "assigned";
+    complaint.statusHistory.push({
+      status: "assigned",
+      changedBy: req.user._id,
+      note: "Complaint assigned to collection staff",
+      changedAt: new Date()
+    });
+    await complaint.save();
+
+    return res.json({ success: true, message: "Complaint assigned successfully", complaint });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function updateComplaintStatus(req, res, next) {
+  try {
+    if (!req.user || !["admin", "collection_staff"].includes(req.user.role)) {
+      return res.status(403).json({ success: false, message: "Admin or collection staff access required" });
+    }
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: "Invalid complaint ID" });
+    }
+
+    const status = req.body?.status;
+    if (!VALID_STATUSES.includes(status)) {
+      return res.status(400).json({ success: false, message: "Invalid complaint status" });
+    }
+
+    const complaint = await Complaint.findById(req.params.id);
+    if (!complaint) {
+      return res.status(404).json({ success: false, message: "Complaint not found" });
+    }
+    if (req.user.role === "collection_staff"
+      && complaint.assignedTo?.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ success: false, message: "This complaint is not assigned to you" });
+    }
+
+    if (!ALLOWED_TRANSITIONS[complaint.status].includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Cannot change complaint status from ${complaint.status} to ${status}`
+      });
+    }
+
+    complaint.status = status;
+    complaint.statusHistory.push({
+      status,
+      changedBy: req.user._id,
+      note: String(req.body?.note || "").trim().slice(0, 500),
+      changedAt: new Date()
+    });
+    await complaint.save();
+
+    return res.json({ success: true, message: "Complaint status updated", complaint });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function getAssignedComplaints(req, res, next) {
+  try {
+    if (!req.user || req.user.role !== "collection_staff") {
+      return res.status(403).json({ success: false, message: "Collection staff access required" });
+    }
+    const { page, limit, skip } = getPagination(req.query);
+    const filter = { assignedTo: req.user._id };
+    const [complaints, total] = await Promise.all([
+      Complaint.find(filter).populate("citizen", "name email").sort({ updatedAt: -1 }).skip(skip).limit(limit),
+      Complaint.countDocuments(filter)
+    ]);
+    return res.json({
+      success: true,
+      complaints,
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function getComplaintAnalytics(req, res, next) {
+  try {
+    if (!req.user || req.user.role !== "admin") {
+      return res.status(403).json({ success: false, message: "Admin access required" });
+    }
+    const [byStatus, byWasteType, totals] = await Promise.all([
+      Complaint.aggregate([{ $group: { _id: "$status", value: { $sum: 1 } } }]),
+      Complaint.aggregate([{ $group: { _id: "$wasteType", value: { $sum: 1 } } }]),
+      Complaint.aggregate([
+        {
+          $group: {
+            _id: null,
+            total: { $sum: 1 },
+            resolved: { $sum: { $cond: [{ $eq: ["$status", "resolved"] }, 1, 0] } },
+            rejected: { $sum: { $cond: [{ $eq: ["$status", "rejected"] }, 1, 0] } }
+          }
+        }
+      ])
+    ]);
+    return res.json({
+      success: true,
+      analytics: {
+        byStatus,
+        byWasteType,
+        total: totals[0]?.total || 0,
+        resolved: totals[0]?.resolved || 0,
+        rejected: totals[0]?.rejected || 0
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function trackComplaintPublic(req, res, next) {
+  try {
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: "Invalid complaint ID" });
+    }
+    const complaint = await Complaint.findById(req.params.id).select(
+      "_id title wasteType location.address status priority createdAt updatedAt statusHistory.status statusHistory.changedAt"
+    );
+    if (!complaint) {
+      return res.status(404).json({ success: false, message: "Complaint not found" });
+    }
+    return res.json({
+      success: true,
+      complaint: {
+        id: complaint._id,
+        title: complaint.title,
+        wasteType: complaint.wasteType,
+        address: complaint.location?.address || "",
+        status: complaint.status,
+        priority: complaint.priority,
+        createdAt: complaint.createdAt,
+        updatedAt: complaint.updatedAt,
+        statusHistory: complaint.statusHistory.map(item => ({
+          status: item.status,
+          changedAt: item.changedAt
+        }))
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function attachComplaintImage(req, res, next) {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ success: false, message: "Authentication required" });
+    }
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: "Invalid complaint ID" });
+    }
+    if (!["citizen", "admin"].includes(req.user.role)) {
+      return res.status(403).json({ success: false, message: "Only a citizen or admin can attach complaint images" });
+    }
+    if (!req.file) {
+      return res.status(400).json({ success: false, message: "An image file is required" });
+    }
+
+    const complaint = await Complaint.findById(req.params.id);
+    if (!complaint) {
+      return res.status(404).json({ success: false, message: "Complaint not found" });
+    }
+    if (req.user.role === "citizen"
+      && complaint.citizen.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ success: false, message: "You do not own this complaint" });
+    }
+
+    let imageMetadata;
+    try {
+      imageMetadata = await processAndStoreImage(req.file.buffer);
+    } catch (error) {
+      return next(error);
+    }
+
+    if (complaint.images.length >= 5) {
+      await removeStoredImage(imageMetadata.storageName);
+      return res.status(400).json({ success: false, message: "A complaint cannot contain more than five images" });
+    }
+
+    complaint.images.push({
+      storageName: imageMetadata.storageName,
+      mimeType: imageMetadata.mimeType,
+      size: imageMetadata.size,
+      width: imageMetadata.width,
+      height: imageMetadata.height,
+      uploadedAt: imageMetadata.uploadedAt
+    });
+    const attachedImage = complaint.images[complaint.images.length - 1];
+    attachedImage.url = `/api/complaints/${complaint._id}/images/${attachedImage._id}`;
+    try {
+      await complaint.save();
+    } catch (saveError) {
+      complaint.images.pull(attachedImage._id);
+      await removeStoredImage(imageMetadata.storageName);
+      throw saveError;
+    }
+
+    return res.status(201).json({
+      success: true,
+      message: "Image attached successfully",
+      image: complaint.images[complaint.images.length - 1]
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function getComplaintImage(req, res, next) {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ success: false, message: "Authentication required" });
+    }
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: "Invalid complaint ID" });
+    }
+
+    const complaint = await Complaint.findById(req.params.id).select("citizen assignedTo images");
+    if (!complaint) {
+      return res.status(404).json({ success: false, message: "Complaint not found" });
+    }
+
+    const image = complaint.images.id(req.params.imageId);
+    if (!image) {
+      return res.status(404).json({ success: false, message: "Image not found" });
+    }
+
+    const isAdmin = req.user.role === "admin";
+    const isOwner = req.user.role === "citizen" && complaint.citizen.toString() === req.user._id.toString();
+    const isAssignedStaff = req.user.role === "collection_staff"
+      && complaint.assignedTo?.toString() === req.user._id.toString();
+    if (!isAdmin && !isOwner && !isAssignedStaff) {
+      return res.status(403).json({ success: false, message: "You do not have permission to view this image" });
+    }
+
+    const filePath = resolveStoredImage(image.storageName);
+    if (!filePath) {
+      return res.status(404).json({ success: false, message: "Image file not found" });
+    }
+    try {
+      await fs.access(filePath);
+    } catch {
+      return res.status(404).json({ success: false, message: "Image file not found" });
+    }
+
+    res.set("Cache-Control", "private, no-store");
+    res.set("X-Content-Type-Options", "nosniff");
+    return res.type(image.mimeType).sendFile(filePath);
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function deleteComplaintImage(req, res, next) {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ success: false, message: "Authentication required" });
+    }
+    if (!isValidObjectId(req.params.id) || !isValidObjectId(req.params.imageId)) {
+      return res.status(400).json({ success: false, message: "Invalid complaint or image ID" });
+    }
+    const complaint = await Complaint.findById(req.params.id);
+    if (!complaint) {
+      return res.status(404).json({ success: false, message: "Complaint not found" });
+    }
+    if (req.user.role !== "admin"
+      && !(req.user.role === "citizen" && complaint.citizen.toString() === req.user._id.toString())) {
+      return res.status(403).json({ success: false, message: "You do not have permission to remove this image" });
+    }
+    const image = complaint.images.id(req.params.imageId);
+    if (!image) {
+      return res.status(404).json({ success: false, message: "Image not found" });
+    }
+    const storageName = image.storageName;
+    image.deleteOne();
+    await complaint.save();
+    await removeStoredImage(storageName);
+    return res.json({ success: true, message: "Image removed successfully" });
+  } catch (error) {
+    next(error);
+  }
+}
+
+module.exports = {
+  createComplaint,
+  getMyComplaints,
+  getComplaintById,
+  getAllComplaints,
+  assignComplaint,
+  updateComplaintStatus,
+  getAssignedComplaints,
+  getComplaintAnalytics,
+  trackComplaintPublic,
+  attachComplaintImage,
+  getComplaintImage,
+  deleteComplaintImage
+};
