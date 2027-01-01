@@ -123,6 +123,11 @@ const complaintSchema = new mongoose.Schema({
     ref: "User",
     default: null
   },
+  assignedTeam: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "Team",
+    default: null
+  },
   resolvedAt: {
     type: Date,
     default: null
@@ -214,5 +219,6 @@ complaintSchema.index({ citizen: 1, status: 1 });
 complaintSchema.index({ status: 1, createdAt: -1 });
 complaintSchema.index({ "location.coordinates": "2dsphere" });
 complaintSchema.index({ assignedTo: 1, status: 1 });
+complaintSchema.index({ assignedTeam: 1, status: 1 });
 
 module.exports = mongoose.model("Complaint", complaintSchema);

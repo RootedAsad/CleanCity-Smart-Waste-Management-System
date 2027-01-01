@@ -138,6 +138,19 @@ async function updateTeam(req, res, next) {
     if (typeof req.body?.area === "string") team.area = req.body.area.trim();
     if (typeof req.body?.isActive === "boolean") team.isActive = req.body.isActive;
 
+    if (team.isActive === false) {
+      const activeAssignment = await Assignment.findOne({
+        team: team._id,
+        status: { $nin: ["rejected", "cancelled", "verified"] }
+      }).lean();
+      if (activeAssignment) {
+        return res.status(409).json({
+          success: false,
+          message: "Team cannot be deactivated while it has active assignments"
+        });
+      }
+    }
+
     if (team.name.length < 2 || team.name.length > 100) {
       return res.status(400).json({ success: false, message: "Team name must be between 2 and 100 characters" });
     }
@@ -250,8 +263,11 @@ async function removeMember(req, res, next) {
 
     const activeAssignment = await Assignment.findOne({
       team: team._id,
-      staff: req.params.staffId,
-      status: { $nin: ["rejected", "cancelled", "verified"] }
+      status: { $nin: ["rejected", "cancelled", "verified"] },
+      $or: [
+        { staff: req.params.staffId },
+        { staff: null, assignmentType: "team" }
+      ]
     }).lean();
     if (activeAssignment) {
       return res.status(409).json({
@@ -324,12 +340,8 @@ async function getTeamWorkload(req, res, next) {
     }
 
     const staffIds = team.members;
-    const assignments = await Assignment.find({
-      $or: [
-        { team: team._id },
-        { staff: { $in: staffIds } }
-      ]
-    }).select("status complaint team staff");
+    const assignments = await Assignment.find({ team: team._id })
+      .select("status complaint team staff");
 
     const workload = {
       totalAssigned: assignments.length,
@@ -361,6 +373,46 @@ async function getTeamWorkload(req, res, next) {
   }
 }
 
+async function getTeamComplaints(req, res, next) {
+  try {
+    const team = await findTeamOr404(req, res);
+    if (!team) return;
+
+    const isAdmin = req.user.role === "admin";
+    const isMember = team.members.some(member => member.toString() === req.user._id.toString());
+    if (!isAdmin && !(req.user.role === "collection_staff" && isMember)) {
+      return res.status(403).json({ success: false, message: "You do not have permission to view these team complaints" });
+    }
+
+    const assignments = await Assignment.find({ team: team._id })
+      .sort({ assignedAt: -1 });
+    const complaintIds = assignments.map(item => item.complaint);
+    const complaints = await Complaint.find({ _id: { $in: complaintIds } })
+      .populate("citizen", "name email")
+      .sort({ updatedAt: -1 });
+
+    const complaintsWithAssignment = complaints.map(complaint => {
+      const plain = complaint.toObject();
+      const assignment = assignments.find(item => item.complaint.toString() === complaint._id.toString());
+      plain.assignment = assignment ? {
+        id: assignment._id,
+        assignmentType: assignment.assignmentType,
+        status: assignment.status,
+        team: assignment.team,
+        staff: assignment.staff,
+        claimedBy: assignment.claimedBy,
+        claimedAt: assignment.claimedAt,
+        history: assignment.history
+      } : null;
+      return plain;
+    });
+
+    return res.json({ success: true, complaints: complaintsWithAssignment });
+  } catch (error) {
+    next(error);
+  }
+}
+
 async function getMyTeam(req, res, next) {
   try {
     if (req.user.role !== "collection_staff") {
@@ -387,5 +439,6 @@ module.exports = {
   removeMember,
   updateLeader,
   getTeamWorkload,
+  getTeamComplaints,
   getMyTeam
 };

@@ -23,7 +23,8 @@ import {
   addTeamMember,
   removeTeamMember,
   updateTeamLeader,
-  getTeamWorkload
+  getTeamWorkload,
+  assignComplaintToTeam
 } from '../../services/api.js';
 import SecureComplaintImage from '../../components/ui/SecureComplaintImage.jsx';
 import SecureCollectionPhoto from '../../components/ui/SecureCollectionPhoto.jsx';
@@ -570,6 +571,9 @@ export function AdminAssignment() {
   const { token } = useAuth();
   const [reports, setReports] = useState([]);
   const [staff, setStaff] = useState([]);
+  const [teams, setTeams] = useState([]);
+  const [assignmentMode, setAssignmentMode] = useState('staff');
+  const [teamId, setTeamId] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -582,14 +586,16 @@ export function AdminAssignment() {
 
     async function load() {
       try {
-        const [complaintsResponse, staffResponse] = await Promise.all([
+        const [complaintsResponse, staffResponse, teamsResponse] = await Promise.all([
           getAllComplaints(token),
-          getUsers(token, { role: 'collection_staff' })
+          getUsers(token, { role: 'collection_staff' }),
+          getTeams(token, { isActive: true })
         ]);
 
         if (active) {
           setReports(complaintsResponse.complaints || []);
           setStaff(staffResponse.users || []);
+          setTeams(teamsResponse.teams || []);
         }
       } catch (requestError) {
         if (active) setError(requestError.message || 'Unable to load assignment data.');
@@ -655,6 +661,28 @@ export function AdminAssignment() {
     } finally {
       setBusyId('');
     }
+
+    async function assignTeam(id, selectedTeamId) {
+      if (!selectedTeamId) return;
+      setError('');
+      setSuccess('');
+      setBusyId(id);
+      try {
+        const response = await assignComplaintToTeam(id, selectedTeamId, token);
+        setReports((current) =>
+          current.map((report) =>
+            report._id === id
+              ? { ...report, ...(response.complaint || {}), status: 'assigned' }
+              : report
+          )
+        );
+        setSuccess('Complaint assigned to team successfully.');
+      } catch (requestError) {
+        setError(requestError.message || 'Unable to assign complaint to team.');
+      } finally {
+        setBusyId('');
+      }
+    }
   }
 
   async function verifyCompletion(id, decision) {
@@ -718,6 +746,26 @@ export function AdminAssignment() {
             Pending complaints must be verified before they can be assigned.
             Resolved and rejected complaints cannot be assigned.
           </p>
+          <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
+            <div>
+              <label className="mb-1 block text-xs font-semibold">Assignment type</label>
+              <select className="input" value={assignmentMode} onChange={e => setAssignmentMode(e.target.value)}>
+                <option value="staff">Individual staff</option>
+                <option value="team">Collection team</option>
+              </select>
+            </div>
+            {assignmentMode === 'team' && (
+              <div>
+                <label className="mb-1 block text-xs font-semibold">Active team</label>
+                <select className="input" value={teamId} onChange={e => setTeamId(e.target.value)}>
+                  <option value="">Select team</option>
+                  {teams.filter(team => team.isActive).map(team => (
+                    <option key={team._id} value={team._id}>{team.name} — {team.area}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -776,7 +824,23 @@ export function AdminAssignment() {
             {
               key: 'staff',
               header: 'Assigned to',
-              render: (r) => (
+              render: (r) => assignmentMode === 'team' ? (
+                <select
+                  aria-label={`Assign team for complaint ${r._id}`}
+                  className="input !w-auto !py-1.5"
+                  value={r.assignment?.assignmentType === 'team' ? r.assignment.team || '' : teamId}
+                  disabled={r.status !== 'verified' || busyId === r._id}
+                  onChange={(e) => {
+                    setTeamId(e.target.value);
+                    if (e.target.value) assignTeam(r._id, e.target.value);
+                  }}
+                >
+                  <option value="">Select team</option>
+                  {teams.filter(team => team.isActive).map(team => (
+                    <option key={team._id} value={team._id}>{team.name}</option>
+                  ))}
+                </select>
+              ) : (
                 <select
                   aria-label={`Assign staff for complaint ${r._id}`}
                   className="input !w-auto !py-1.5"

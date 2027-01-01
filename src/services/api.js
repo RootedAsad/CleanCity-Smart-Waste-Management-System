@@ -164,6 +164,21 @@ export async function assignComplaint(id, staffId, token) {
   });
 }
 
+export async function assignComplaintToTeam(id, teamId, token) {
+  return apiRequest(`/complaints/${encodeURIComponent(id)}/assign-team`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ teamId }),
+  });
+}
+
+export async function claimTeamAssignment(id, token) {
+  return apiRequest(`/complaints/${encodeURIComponent(id)}/assignment/claim`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
 export async function updateComplaintStatus(id, status, note, token) {
   return apiRequest(`/complaints/${encodeURIComponent(id)}/status`, {
     method: 'PATCH',

@@ -15,7 +15,8 @@ import {
   uploadCollectionPhoto,
   deleteCollectionPhoto,
   getMyTeam,
-  getTeamWorkload
+  getTeamWorkload,
+  claimTeamAssignment
 } from '../../services/api.js';
 import SecureComplaintImage from '../../components/ui/SecureComplaintImage.jsx';
 import SecureCollectionPhoto from '../../components/ui/SecureCollectionPhoto.jsx';
@@ -103,6 +104,22 @@ export function StaffAssigned() {
     } finally {
       setBusyId('');
     }
+
+    async function claim(id) {
+      setBusyId(id);
+      setMessage('');
+      try {
+        await claimTeamAssignment(id, token);
+        setMessageType('success');
+        setMessage('Team assignment claimed. It is now assigned to you.');
+        window.location.reload();
+      } catch (requestError) {
+        setMessageType('error');
+        setMessage(requestError.message || 'Unable to claim team assignment.');
+      } finally {
+        setBusyId('');
+      }
+    }
   }
 
   async function reject(id) {
@@ -139,7 +156,11 @@ export function StaffAssigned() {
         { key: 'priority', header: 'Priority', render: (r) => <StatusBadge status={r.priority} /> },
         { key: 'status', header: 'Assignment / status', render: (r) => (
           <div className="space-y-2">
-            {r.assignment?.status === 'pending' && r.status === 'assigned' ? (
+            {r.assignment?.assignmentType === 'team' && r.assignment.status === 'pending' && !r.assignment.staff ? (
+              <Button size="sm" disabled={busyId === r.id} onClick={() => claim(r.id)}>
+                {busyId === r.id ? 'Claiming...' : 'Claim team assignment'}
+              </Button>
+            ) : r.assignment?.status === 'pending' && r.status === 'assigned' ? (
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" disabled={busyId === r.id} onClick={() => accept(r.id)}>Accept</Button>
                 <Button size="sm" variant="ghost" disabled={busyId === r.id} onClick={() => setRejectingId(r.id)}>Reject</Button>
@@ -244,6 +265,13 @@ export function StaffDetails() {
               {sel.assignment && (
                 <div className="rounded-lg border border-line p-4">
                   <p className="text-sm font-semibold">Assignment status: <StatusBadge status={sel.assignment.status} /></p>
+                  {sel.assignment.assignmentType === 'team' && (
+                    <p className="mt-2 text-sm">
+                      <span className="font-semibold">Team assignment:</span>{' '}
+                      {sel.assignment.team?.name || 'Assigned team'}
+                      {sel.assignment.claimedBy ? ` — Responsible staff: ${sel.assignment.claimedBy.name || sel.assignment.claimedBy}` : ' — Unclaimed'}
+                    </p>
+                  )}
                   {sel.assignment.history?.length ? (
                     <ul className="mt-3 space-y-2 text-xs text-slate-600">
                       {sel.assignment.history.slice().reverse().map((entry, index) => (

@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const fs = require("fs/promises");
 const Assignment = require("../models/Assignment");
 const Complaint = require("../models/Complaint");
+const Team = require("../models/Team");
 const {
   processAndStoreImage,
   removeStoredImage,
@@ -85,8 +86,17 @@ async function getAssignmentByComplaint(req, res, next) {
     const isAssignedStaff =
       req.user.role === "collection_staff"
       && complaint.assignedTo?.toString() === req.user._id.toString();
+    let isTeamMember = false;
+    if (req.user.role === "collection_staff" && complaint.assignedTeam) {
+      const team = await Team.findOne({
+        _id: complaint.assignedTeam,
+        members: req.user._id,
+        isActive: true
+      }).select("_id");
+      isTeamMember = Boolean(team);
+    }
 
-    if (!isAdmin && !isCitizenOwner && !isAssignedStaff) {
+    if (!isAdmin && !isCitizenOwner && !isAssignedStaff && !isTeamMember) {
       return res.status(403).json({ success: false, message: "You do not have permission to access this assignment" });
     }
 
@@ -104,6 +114,92 @@ async function getAssignmentByComplaint(req, res, next) {
   }
 }
 
+async function claimTeamAssignment(req, res, next) {
+  try {
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: "Invalid complaint ID" });
+    }
+
+    const complaint = await Complaint.findById(req.params.id);
+    if (!complaint) {
+      return res.status(404).json({ success: false, message: "Complaint not found" });
+    }
+    if (!complaint.assignedTeam) {
+      return res.status(409).json({ success: false, message: "This complaint is not assigned to a team" });
+    }
+
+    const team = await Team.findOne({
+      _id: complaint.assignedTeam,
+      isActive: true,
+      members: req.user._id
+    });
+    if (!team) {
+      return res.status(403).json({ success: false, message: "Only active members of the assigned team can claim this assignment" });
+    }
+
+    const now = new Date();
+    const assignment = await Assignment.findOneAndUpdate(
+      {
+        complaint: complaint._id,
+        team: team._id,
+        assignmentType: "team",
+        status: "pending",
+        staff: null,
+        claimedBy: null
+      },
+      {
+        $set: {
+          staff: req.user._id,
+          claimedBy: req.user._id,
+          claimedAt: now
+        },
+        $push: {
+          history: {
+            action: "team_assignment_claimed",
+            actor: req.user._id,
+            note: "Team assignment claimed by responsible staff",
+            timestamp: now
+          }
+        }
+      },
+      { new: true }
+    );
+
+    if (!assignment) {
+      return res.status(409).json({ success: false, message: "This team assignment has already been claimed or changed" });
+    }
+
+    complaint.assignedTo = req.user._id;
+    try {
+      await complaint.save();
+    } catch (saveError) {
+      await Assignment.findByIdAndUpdate(assignment._id, {
+        $set: {
+          staff: null,
+          claimedBy: null,
+          claimedAt: null
+        },
+        $pull: {
+          history: { action: "team_assignment_claimed", actor: req.user._id, timestamp: now }
+        }
+      });
+      throw saveError;
+    }
+
+    await assignment.populate("staff", "name email phone area");
+    await assignment.populate("team", "name area isActive");
+
+    return res.json({
+      success: true,
+      message: "Team assignment claimed successfully",
+      assignment,
+      complaint
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
 async function acceptAssignment(req, res, next) {
   try {
     if (!isValidObjectId(req.params.id)) {
@@ -115,7 +211,7 @@ async function acceptAssignment(req, res, next) {
 
     const assignment = await getOrCreateLegacyAssignment(complaint);
     if (!assignment) return res.status(404).json({ success: false, message: "No assignment found" });
-    if (assignment.staff.toString() !== req.user._id.toString()) {
+    if (!assignment.staff || assignment.staff.toString() !== req.user._id.toString()) {
       return res.status(403).json({ success: false, message: "This assignment is not assigned to you" });
     }
     if (assignment.status !== "pending") {
@@ -157,7 +253,7 @@ async function rejectAssignment(req, res, next) {
 
     const assignment = await getOrCreateLegacyAssignment(complaint);
     if (!assignment) return res.status(404).json({ success: false, message: "No assignment found" });
-    if (assignment.staff.toString() !== req.user._id.toString()) {
+    if (!assignment.staff || assignment.staff.toString() !== req.user._id.toString()) {
       return res.status(403).json({ success: false, message: "This assignment is not assigned to you" });
     }
     if (!["pending", "accepted"].includes(assignment.status)) {
@@ -169,7 +265,7 @@ async function rejectAssignment(req, res, next) {
     assignment.rejectedAt = now;
     assignment.rejectionReason = reason;
     assignment.history.push({
-      action: "assignment_rejected",
+      action: assignment.assignmentType === "team" ? "team_assignment_rejected" : "assignment_rejected",
       actor: req.user._id,
       note: reason,
       timestamp: now
@@ -178,6 +274,7 @@ async function rejectAssignment(req, res, next) {
 
     complaint.status = "rejected";
     complaint.assignedTo = null;
+    complaint.assignedTeam = null;
     complaint.statusHistory.push({
       status: "rejected",
       changedBy: req.user._id,
@@ -426,6 +523,7 @@ async function verifyCompletion(req, res, next) {
 
 module.exports = {
   getAssignmentByComplaint,
+  claimTeamAssignment,
   acceptAssignment,
   rejectAssignment,
   uploadCollectionPhoto,

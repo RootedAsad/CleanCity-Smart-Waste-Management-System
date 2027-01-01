@@ -10,6 +10,7 @@ const {
   removeMember,
   updateLeader,
   getTeamWorkload,
+  getTeamComplaints,
   getMyTeam
 } = require("../controllers/teamController");
 
@@ -25,5 +26,6 @@ router.post("/:id/members", protect, authorize("admin"), addMember);
 router.delete("/:id/members/:staffId", protect, authorize("admin"), removeMember);
 router.patch("/:id/leader", protect, authorize("admin"), updateLeader);
 router.get("/:id/workload", protect, authorize("admin", "collection_staff"), getTeamWorkload);
+router.get("/:id/complaints", protect, authorize("admin", "collection_staff"), getTeamComplaints);
 
 module.exports = router;

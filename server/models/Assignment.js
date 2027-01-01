@@ -12,7 +12,10 @@ const assignmentHistorySchema = new mongoose.Schema({
       "collection_resolved",
       "completion_approved",
       "completion_rejected",
-      "reassigned"
+      "reassigned",
+      "team_assignment_claimed",
+      "team_assignment_rejected",
+      "team_assignment_cancelled"
     ]
   },
   actor: {
@@ -41,13 +44,24 @@ const assignmentSchema = new mongoose.Schema({
   staff: {
     type: mongoose.Schema.Types.ObjectId,
     ref: "User",
-    required: true
+    default: null
   },
   team: {
     type: mongoose.Schema.Types.ObjectId,
     ref: "Team",
     default: null
   },
+  assignmentType: {
+    type: String,
+    enum: ["individual", "team"],
+    default: "individual"
+  },
+  claimedBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "User",
+    default: null
+  },
+  claimedAt: Date,
   assignedBy: {
     type: mongoose.Schema.Types.ObjectId,
     ref: "User",
