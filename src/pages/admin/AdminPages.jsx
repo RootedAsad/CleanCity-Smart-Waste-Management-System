@@ -14,9 +14,11 @@ import {
   createStaff,
   updateUserStatus,
   assignComplaint,
-  updateComplaintStatus
+  updateComplaintStatus,
+  verifyCollectionCompletion
 } from '../../services/api.js';
 import SecureComplaintImage from '../../components/ui/SecureComplaintImage.jsx';
+import SecureCollectionPhoto from '../../components/ui/SecureCollectionPhoto.jsx';
 
 function BarChart({ data, label }) {
   const max = Math.max(...data.map((d) => d.value), 1);
@@ -564,6 +566,8 @@ export function AdminAssignment() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [busyId, setBusyId] = useState('');
+  const [rejectingId, setRejectingId] = useState('');
+  const [rejectionReason, setRejectionReason] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -640,6 +644,43 @@ export function AdminAssignment() {
       setSuccess('Complaint assigned successfully.');
     } catch (requestError) {
       setError(requestError.message || 'Unable to assign complaint.');
+    } finally {
+      setBusyId('');
+    }
+  }
+
+  async function verifyCompletion(id, decision) {
+    setError('');
+    setSuccess('');
+
+    if (decision === 'reject' && !rejectionReason.trim()) {
+      setError('A rejection reason is required.');
+      return;
+    }
+
+    setBusyId(id);
+    try {
+      const response = await verifyCollectionCompletion(
+        id,
+        decision,
+        decision === 'reject' ? rejectionReason.trim() : '',
+        token
+      );
+
+      setReports((current) =>
+        current.map((report) =>
+          report._id === id
+            ? { ...report, ...(response.complaint || {}) }
+            : report
+        )
+      );
+      setSuccess(decision === 'approve'
+        ? 'Collection completion approved.'
+        : 'Collection completion rejected and reopened.');
+      setRejectingId('');
+      setRejectionReason('');
+    } catch (requestError) {
+      setError(requestError.message || 'Unable to verify collection completion.');
     } finally {
       setBusyId('');
     }
@@ -754,6 +795,81 @@ export function AdminAssignment() {
       ) : !loading ? (
         <EmptyState title="No complaints available" />
       ) : null}
+
+      {!loading && (
+        <div className="mt-8">
+          <h2 className="mb-4 text-xl font-bold text-heading">Collection Completion Verification</h2>
+          {reports.filter((report) => report.collectionVerification?.status === 'pending').length ? (
+            <div className="grid gap-4">
+              {reports.filter((report) => report.collectionVerification?.status === 'pending').map((report) => (
+                <Panel key={report._id} title={`Complaint ${report._id}`}>
+                  <div className="grid gap-4 lg:grid-cols-2">
+                    <div className="space-y-2 text-sm">
+                      <p><span className="font-semibold">Waste type:</span> {report.wasteType}</p>
+                      <p><span className="font-semibold">Address:</span> {report.location?.address || 'Not provided'}</p>
+                      <p><span className="font-semibold">Resolved at:</span> {report.resolvedAt ? new Date(report.resolvedAt).toLocaleString() : 'Not recorded'}</p>
+                      {report.assignment?.history?.length ? (
+                        <ul className="space-y-1 text-xs text-slate-600">
+                          {report.assignment.history.slice().reverse().map((entry, index) => (
+                            <li key={entry._id || index}>
+                              <span className="font-semibold">{entry.action.replaceAll('_', ' ')}</span>
+                              {entry.note ? ` — ${entry.note}` : ''}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {(report.collectionPhotos || []).map((photo) => (
+                        <div key={photo._id} className="rounded-lg border border-line p-2">
+                          <p className="mb-2 text-xs font-semibold capitalize">{photo.kind} photo</p>
+                          <SecureCollectionPhoto
+                            complaintId={report._id}
+                            photo={photo}
+                            alt={`${photo.kind} collection evidence`}
+                            className="h-44 w-full rounded-md object-contain"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  {rejectingId === report._id ? (
+                    <div className="mt-4 max-w-xl space-y-2">
+                      <label className="block text-sm font-semibold">Completion rejection reason</label>
+                      <textarea
+                        value={rejectionReason}
+                        onChange={(e) => setRejectionReason(e.target.value)}
+                        maxLength={500}
+                        className="input min-h-24 w-full"
+                        placeholder="Explain why collection completion is rejected"
+                      />
+                      <div className="flex gap-2">
+                        <Button size="sm" disabled={busyId === report._id} onClick={() => verifyCompletion(report._id, 'reject')}>
+                          Submit rejection
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => { setRejectingId(''); setRejectionReason(''); }}>
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mt-4 flex flex-wrap gap-2">
+                      <Button size="sm" disabled={busyId === report._id} onClick={() => verifyCompletion(report._id, 'approve')}>
+                        Approve completion
+                      </Button>
+                      <Button size="sm" variant="ghost" disabled={busyId === report._id} onClick={() => setRejectingId(report._id)}>
+                        Reject completion
+                      </Button>
+                    </div>
+                  )}
+                </Panel>
+              ))}
+            </div>
+          ) : (
+            <EmptyState title="No collection completions awaiting verification" />
+          )}
+        </div>
+      )}
     </>
   );
 }

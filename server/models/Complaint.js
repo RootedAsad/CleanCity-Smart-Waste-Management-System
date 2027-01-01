@@ -123,6 +123,70 @@ const complaintSchema = new mongoose.Schema({
     ref: "User",
     default: null
   },
+  resolvedAt: {
+    type: Date,
+    default: null
+  },
+  collectionVerification: {
+    status: {
+      type: String,
+      enum: ["not_required", "pending", "approved", "rejected"],
+      default: "not_required"
+    },
+    verifiedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null
+    },
+    verifiedAt: {
+      type: Date,
+      default: null
+    },
+    reason: {
+      type: String,
+      trim: true,
+      maxlength: 500,
+      default: ""
+    }
+  },
+  collectionPhotos: [{
+    kind: {
+      type: String,
+      enum: ["before", "after"],
+      required: true
+    },
+    storageName: {
+      type: String,
+      required: true,
+      trim: true
+    },
+    url: {
+      type: String,
+      required: true,
+      trim: true
+    },
+    mimeType: {
+      type: String,
+      enum: ["image/jpeg", "image/png", "image/webp"],
+      required: true
+    },
+    size: {
+      type: Number,
+      required: true,
+      min: 1
+    },
+    width: Number,
+    height: Number,
+    uploadedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true
+    },
+    uploadedAt: {
+      type: Date,
+      default: Date.now
+    }
+  }],
   statusHistory: [{
     status: {
       type: String,

@@ -15,6 +15,15 @@ const {
 } = require("../controllers/complaintController");
 const { protect, authorize } = require("../middleware/authMiddleware");
 const { complaintImageUpload } = require("../middleware/uploadMiddleware");
+const {
+  getAssignmentByComplaint,
+  acceptAssignment,
+  rejectAssignment,
+  uploadCollectionPhoto,
+  getCollectionPhoto,
+  deleteCollectionPhoto,
+  verifyCompletion
+} = require("../controllers/assignmentController");
 
 const router = express.Router();
 
@@ -26,6 +35,13 @@ router.get("/all", protect, authorize("admin"), getAllComplaints);
 router.get("/track/:id", trackComplaintPublic);
 router.patch("/:id/assign", protect, authorize("admin"), assignComplaint);
 router.patch("/:id/status", protect, authorize("admin", "collection_staff"), updateComplaintStatus);
+router.get("/:id/assignment", protect, authorize("admin", "collection_staff", "citizen"), getAssignmentByComplaint);
+router.patch("/:id/assignment/accept", protect, authorize("collection_staff"), acceptAssignment);
+router.patch("/:id/assignment/reject", protect, authorize("collection_staff"), rejectAssignment);
+router.post("/:id/collection-photos/:kind", protect, authorize("collection_staff"), complaintImageUpload, uploadCollectionPhoto);
+router.get("/:id/collection-photos/:photoId", protect, authorize("admin", "collection_staff"), getCollectionPhoto);
+router.delete("/:id/collection-photos/:photoId", protect, authorize("collection_staff"), deleteCollectionPhoto);
+router.patch("/:id/verification", protect, authorize("admin"), verifyCompletion);
 router.post("/:id/images", protect, authorize("citizen", "admin"), complaintImageUpload, attachComplaintImage);
 router.get("/:id/images/:imageId", protect, getComplaintImage);
 router.delete("/:id/images/:imageId", protect, deleteComplaintImage);

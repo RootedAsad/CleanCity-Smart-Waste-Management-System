@@ -45,7 +45,9 @@ export default function TrackingPage() {
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg font-semibold">{result.id}: {result.type}</h2><StatusBadge status={result.status} />
               </div>
-              <p className="mb-5 text-sm">{result.address} &middot; reported {result.date}</p>
+              <p className="mb-5 text-sm">
+                {result.address} &middot; reported {result.date ? new Date(result.date).toLocaleDateString() : 'Unknown'}
+              </p>
               <StatusTimeline status={result.status} />
             </div>
           )}

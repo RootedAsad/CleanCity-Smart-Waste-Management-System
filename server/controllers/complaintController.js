@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 const Complaint = require("../models/Complaint");
 const User = require("../models/User");
+const Assignment = require("../models/Assignment");
 const fs = require("fs/promises");
 const {
   processAndStoreImage,
@@ -176,9 +177,26 @@ async function getComplaintById(req, res, next) {
       });
     }
 
+    const plain = complaint.toObject();
+    const assignment = await Assignment.findOne({ complaint: complaint._id })
+      .sort({ assignedAt: -1 });
+    plain.assignment = assignment ? {
+      id: assignment._id,
+      status: assignment.status,
+      staff: assignment.staff,
+      assignedAt: assignment.assignedAt,
+      acceptedAt: assignment.acceptedAt,
+      rejectedAt: assignment.rejectedAt,
+      rejectionReason: assignment.rejectionReason,
+      startedAt: assignment.startedAt,
+      resolvedAt: assignment.resolvedAt,
+      verifiedAt: assignment.verifiedAt,
+      history: assignment.history
+    } : null;
+
     return res.json({
       success: true,
-      complaint
+      complaint: plain
     });
   } catch (error) {
     next(error);
@@ -228,9 +246,35 @@ async function getAllComplaints(req, res, next) {
       Complaint.countDocuments(filter)
     ]);
 
+    const assignments = await Assignment.find({
+      complaint: { $in: complaints.map(item => item._id) }
+    }).sort({ assignedAt: -1 });
+
+    const complaintsWithAssignment = complaints.map(complaint => {
+      const plain = complaint.toObject();
+      const assignment = assignments.find(
+        item => item.complaint.toString() === complaint._id.toString()
+          && item.status !== "rejected"
+          && item.status !== "cancelled"
+      );
+      plain.assignment = assignment ? {
+        id: assignment._id,
+        status: assignment.status,
+        staff: assignment.staff,
+        acceptedAt: assignment.acceptedAt,
+        rejectedAt: assignment.rejectedAt,
+        rejectionReason: assignment.rejectionReason,
+        startedAt: assignment.startedAt,
+        resolvedAt: assignment.resolvedAt,
+        verifiedAt: assignment.verifiedAt,
+        history: assignment.history
+      } : null;
+      return plain;
+    });
+
     return res.json({
       success: true,
-      complaints,
+      complaints: complaintsWithAssignment,
       pagination: {
         page,
         limit,
@@ -292,7 +336,7 @@ async function assignComplaint(req, res, next) {
     // permits the transition to "assigned".
     const allowedTransitions = ALLOWED_TRANSITIONS[complaint.status] || [];
 
-    if (!allowedTransitions.includes("assigned")) {
+    if (complaint.status !== "assigned" && !allowedTransitions.includes("assigned")) {
       return res.status(400).json({
         success: false,
         message: `Complaint cannot be assigned while its status is "${complaint.status}"`
@@ -311,10 +355,40 @@ async function assignComplaint(req, res, next) {
 
     await complaint.save();
 
+    await Assignment.updateMany(
+      { complaint: complaint._id, status: { $in: ["pending", "accepted", "rejected", "in_progress", "verification_pending", "completion_rejected"] } },
+      {
+        $set: { status: "cancelled" },
+        $push: {
+          history: {
+            action: "reassigned",
+            actor: req.user._id,
+            note: "Assignment cancelled because the complaint was reassigned",
+            timestamp: new Date()
+          }
+        }
+      }
+    );
+
+    const assignment = await Assignment.create({
+      complaint: complaint._id,
+      staff: staff._id,
+      assignedBy: req.user._id,
+      assignedAt: new Date(),
+      status: "pending",
+      history: [{
+        action: "assignment_created",
+        actor: req.user._id,
+        note: "Complaint assigned to collection staff",
+        timestamp: new Date()
+      }]
+    });
+
     return res.json({
       success: true,
       message: "Complaint assigned successfully",
-      complaint
+      complaint,
+      assignment
     });
   } catch (error) {
     next(error);
@@ -372,6 +446,81 @@ async function updateComplaintStatus(req, res, next) {
       });
     }
 
+    if (req.user.role === "collection_staff") {
+      let assignment = await Assignment.findOne({
+        complaint: complaint._id,
+        staff: req.user._id
+      }).sort({ assignedAt: -1 });
+
+      if (!assignment) {
+        assignment = await Assignment.create({
+          complaint: complaint._id,
+          staff: req.user._id,
+          assignedBy: req.user._id,
+          assignedAt: complaint.updatedAt,
+          status: complaint.status === "in_progress" ? "in_progress" : "accepted",
+          acceptedAt: complaint.status === "in_progress" ? complaint.updatedAt : new Date(),
+          history: [{
+            action: "assignment_created",
+            actor: req.user._id,
+            note: "Legacy assignment migrated during status update",
+            timestamp: new Date()
+          }]
+        });
+      }
+
+      if (status === "in_progress") {
+        if (assignment.status !== "accepted") {
+          return res.status(409).json({
+            success: false,
+            message: "Assignment must be accepted before collection can start"
+          });
+        }
+        assignment.status = "in_progress";
+        assignment.startedAt = new Date();
+        assignment.history.push({
+          action: "collection_started",
+          actor: req.user._id,
+          note: String(req.body?.note || "").trim().slice(0, 500),
+          timestamp: new Date()
+        });
+        await assignment.save();
+      }
+
+      if (status === "resolved") {
+        if (assignment.status !== "in_progress") {
+          return res.status(409).json({
+            success: false,
+            message: "Collection must be in progress before it can be resolved"
+          });
+        }
+        const hasAfterPhoto = complaint.collectionPhotos.some(photo => photo.kind === "after");
+        if (!hasAfterPhoto) {
+          return res.status(400).json({
+            success: false,
+            message: "At least one after-collection photo is required before resolution"
+          });
+        }
+        const now = new Date();
+        complaint.resolvedAt = now;
+        complaint.collectionVerification = {
+          status: "pending",
+          verifiedBy: null,
+          verifiedAt: null,
+          reason: ""
+        };
+        assignment.status = "verification_pending";
+        assignment.resolvedAt = now;
+        assignment.history.push({
+          action: "collection_resolved",
+          actor: req.user._id,
+          note: String(req.body?.note || "").trim().slice(0, 500),
+          timestamp: now
+        });
+        await assignment.save();
+      }
+    }
+
     complaint.status = status;
 
     complaint.statusHistory.push({
@@ -414,9 +563,34 @@ async function getAssignedComplaints(req, res, next) {
       Complaint.countDocuments(filter)
     ]);
 
+    const assignments = await Assignment.find({
+      complaint: { $in: complaints.map(item => item._id) }
+    }).sort({ assignedAt: -1 });
+
+    const complaintsWithAssignment = complaints.map(complaint => {
+      const plain = complaint.toObject();
+      const assignment = assignments.find(
+        item => item.complaint.toString() === complaint._id.toString()
+          && item.status !== "rejected"
+          && item.status !== "cancelled"
+      );
+      plain.assignment = assignment ? {
+        id: assignment._id,
+        status: assignment.status,
+        acceptedAt: assignment.acceptedAt,
+        rejectedAt: assignment.rejectedAt,
+        rejectionReason: assignment.rejectionReason,
+        startedAt: assignment.startedAt,
+        resolvedAt: assignment.resolvedAt,
+        verifiedAt: assignment.verifiedAt,
+        history: assignment.history
+      } : null;
+      return plain;
+    });
+
     return res.json({
       success: true,
-      complaints,
+      complaints: complaintsWithAssignment,
       pagination: {
         page,
         limit,
@@ -490,7 +664,7 @@ async function trackComplaintPublic(req, res, next) {
     }
 
     const complaint = await Complaint.findById(req.params.id).select(
-      "_id title wasteType location.address status priority createdAt updatedAt statusHistory.status statusHistory.changedAt"
+      "_id title wasteType location.address status priority resolvedAt collectionVerification.status createdAt updatedAt statusHistory.status statusHistory.changedAt"
     );
 
     if (!complaint) {
@@ -505,10 +679,14 @@ async function trackComplaintPublic(req, res, next) {
       complaint: {
         id: complaint._id,
         title: complaint.title,
+        type: complaint.wasteType,
         wasteType: complaint.wasteType,
         address: complaint.location?.address || "",
         status: complaint.status,
         priority: complaint.priority,
+        date: complaint.createdAt ? complaint.createdAt.toISOString() : null,
+        resolvedAt: complaint.resolvedAt,
+        verificationStatus: complaint.collectionVerification?.status || "not_required",
         createdAt: complaint.createdAt,
         updatedAt: complaint.updatedAt,
         statusHistory: complaint.statusHistory.map(item => ({

@@ -172,6 +172,60 @@ export async function updateComplaintStatus(id, status, note, token) {
   });
 }
 
+export async function getComplaintAssignment(id, token) {
+  return apiRequest(`/complaints/${encodeURIComponent(id)}/assignment`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
+export async function acceptComplaintAssignment(id, token) {
+  return apiRequest(`/complaints/${encodeURIComponent(id)}/assignment/accept`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
+export async function rejectComplaintAssignment(id, reason, token) {
+  return apiRequest(`/complaints/${encodeURIComponent(id)}/assignment/reject`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ reason }),
+  });
+}
+
+export async function uploadCollectionPhoto(id, kind, file, token) {
+  const formData = new FormData();
+  formData.append('image', file);
+  const response = await fetch(
+    `${API_BASE_URL}/complaints/${encodeURIComponent(id)}/collection-photos/${encodeURIComponent(kind)}`,
+    {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    }
+  );
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.message || data.error || `Photo upload failed (${response.status})`);
+  }
+  return data;
+}
+
+export async function deleteCollectionPhoto(id, photoId, token) {
+  return apiRequest(`/complaints/${encodeURIComponent(id)}/collection-photos/${encodeURIComponent(photoId)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
+export async function verifyCollectionCompletion(id, decision, reason, token) {
+  return apiRequest(`/complaints/${encodeURIComponent(id)}/verification`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ decision, reason }),
+  });
+}
+
 export async function getAssignedComplaints(token) {
   return apiRequest('/complaints/assigned', {
     headers: { Authorization: `Bearer ${token}` },

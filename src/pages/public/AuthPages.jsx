@@ -10,7 +10,7 @@ function AuthShell({ title, subtitle, children }) {
         <div className="card p-6 sm:p-8">
           <h1 className="text-2xl font-bold">{title}</h1>
           <p className="mb-5 mt-1 text-sm">{subtitle}</p>
-          <div className="mb-5"><Alert type="info">Prototype: forms are validated in the browser. No account or password is stored.</Alert></div>
+          <div className="mb-5"><Alert type="info">Accounts are stored securely and authenticated through the CleanCity API.</Alert></div>
           {children}
         </div>
       </div>
