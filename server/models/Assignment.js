@@ -90,5 +90,6 @@ const assignmentSchema = new mongoose.Schema({
 assignmentSchema.index({ complaint: 1, status: 1, createdAt: -1 });
 assignmentSchema.index({ staff: 1, status: 1, updatedAt: -1 });
 assignmentSchema.index({ assignedBy: 1, createdAt: -1 });
+assignmentSchema.index({ team: 1, status: 1, updatedAt: -1 });
 
 module.exports = mongoose.model("Assignment", assignmentSchema);

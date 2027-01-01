@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { MapPin, User } from 'lucide-react';
 import { DashTitle } from '../../components/dashboard/DashboardLayout.jsx';
-import { Panel } from '../../components/ui/Cards.jsx';
+import { Panel, StatCard } from '../../components/ui/Cards.jsx';
 import { StatusBadge, EmptyState, Alert } from '../../components/ui/Feedback.jsx';
 import { Select } from '../../components/ui/Fields.jsx';
 import Button from '../../components/ui/Button.jsx';
@@ -13,7 +13,9 @@ import {
   acceptComplaintAssignment,
   rejectComplaintAssignment,
   uploadCollectionPhoto,
-  deleteCollectionPhoto
+  deleteCollectionPhoto,
+  getMyTeam,
+  getTeamWorkload
 } from '../../services/api.js';
 import SecureComplaintImage from '../../components/ui/SecureComplaintImage.jsx';
 import SecureCollectionPhoto from '../../components/ui/SecureCollectionPhoto.jsx';
@@ -307,6 +309,82 @@ export function StaffHistory() {
     <>
       <DashTitle title="Collection History" />
       {done.length ? <DataTable rows={done} columns={[{ key: 'id', header: 'ID' }, { key: 'type', header: 'Type' }, { key: 'address', header: 'Location' }, { key: 'date', header: 'Date' }, { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status} /> }]} /> : <EmptyState title="No completed collections yet" />}
+    </>
+  );
+}
+
+export function StaffTeam() {
+  const { token } = useAuth();
+  const [team, setTeam] = useState(null);
+  const [workload, setWorkload] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      try {
+        const response = await getMyTeam(token);
+        if (!active) return;
+        setTeam(response.team);
+        if (response.team?._id) {
+          const workloadResponse = await getTeamWorkload(response.team._id, token);
+          if (active) setWorkload(workloadResponse.workload);
+        }
+      } catch (requestError) {
+        if (active) setError(requestError.message || 'Unable to load team information.');
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    load();
+    return () => { active = false; };
+  }, [token]);
+
+  return (
+    <>
+      <DashTitle title="My Team" subtitle="View your team membership and workload." />
+      {loading && <Alert type="info">Loading team information...</Alert>}
+      {error && <Alert type="error" title="Unable to load team">{error}</Alert>}
+      {!loading && !team ? <EmptyState title="No active team membership" text="An administrator must add you to an active team." /> : null}
+      {team && (
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Panel title="Team details">
+            <div className="space-y-2 text-sm">
+              <p><span className="font-semibold text-heading">Name:</span> {team.name}</p>
+              <p><span className="font-semibold text-heading">Area:</span> {team.area}</p>
+              <p><span className="font-semibold text-heading">Status:</span> {team.isActive ? 'Active' : 'Inactive'}</p>
+              {team.description ? <p>{team.description}</p> : null}
+              <p>
+                <span className="font-semibold text-heading">Team leader:</span>{' '}
+                {team.leader?.name || 'Not assigned'}
+              </p>
+            </div>
+          </Panel>
+          <Panel title="Team members">
+            {team.members?.length ? (
+              <ul className="divide-y divide-line">
+                {team.members.map(member => (
+                  <li key={member._id} className="py-2 text-sm">
+                    <span className="font-semibold text-heading">{member.name}</span>
+                    {team.leader?._id === member._id ? ' — Team leader' : ''}
+                  </li>
+                ))}
+              </ul>
+            ) : <EmptyState title="No team members" />}
+          </Panel>
+          {workload && (
+            <Panel title="Team workload" className="lg:col-span-2">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <StatCard label="Total assigned" value={workload.totalAssigned} />
+                <StatCard label="Pending" value={workload.pending} tone="amber" />
+                <StatCard label="In progress" value={workload.inProgress} tone="slate" />
+                <StatCard label="Verified" value={workload.verified} tone="teal" />
+              </div>
+            </Panel>
+          )}
+        </div>
+      )}
     </>
   );
 }

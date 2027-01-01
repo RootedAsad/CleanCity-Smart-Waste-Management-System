@@ -21,6 +21,7 @@ export const dashboards = {
       { label: 'Users', to: 'users', icon: Users },
       { label: 'Schedules', to: 'schedules', icon: CalendarCog },
       { label: 'Staff Assignment', to: 'assignment', icon: UserCheck },
+      { label: 'Team Management', to: 'teams', icon: Users },
       { label: 'Reports & Charts', to: 'analytics', icon: BarChart3 },
       { label: 'AI Insights', to: 'insights', icon: Sparkles },
       { label: 'Settings', to: 'settings', icon: Settings },
@@ -31,6 +32,7 @@ export const dashboards = {
     nav: [
       { label: 'Assigned Collections', to: '', icon: Truck },
       { label: 'Collection Details', to: 'details', icon: MapPinned },
+      { label: 'My Team', to: 'team', icon: Users },
       { label: 'History', to: 'history', icon: History },
       { label: 'Daily Schedule', to: 'schedule', icon: Clock },
     ],

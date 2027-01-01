@@ -15,7 +15,15 @@ import {
   updateUserStatus,
   assignComplaint,
   updateComplaintStatus,
-  verifyCollectionCompletion
+  verifyCollectionCompletion,
+  getTeams,
+  createTeam,
+  updateTeam,
+  deleteTeam,
+  addTeamMember,
+  removeTeamMember,
+  updateTeamLeader,
+  getTeamWorkload
 } from '../../services/api.js';
 import SecureComplaintImage from '../../components/ui/SecureComplaintImage.jsx';
 import SecureCollectionPhoto from '../../components/ui/SecureCollectionPhoto.jsx';
@@ -870,6 +878,300 @@ export function AdminAssignment() {
           )}
         </div>
       )}
+    </>
+  );
+}
+
+export function AdminTeams() {
+  const { token } = useAuth();
+  const [teams, setTeams] = useState([]);
+  const [staff, setStaff] = useState([]);
+  const [selectedId, setSelectedId] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [workload, setWorkload] = useState(null);
+  const [memberWorkload, setMemberWorkload] = useState([]);
+  const [staffId, setStaffId] = useState('');
+  const [form, setForm] = useState({ name: '', description: '', area: '', isActive: true });
+  const [editing, setEditing] = useState(false);
+
+  async function loadTeams() {
+    setLoading(true);
+    setError('');
+    try {
+      const [teamsResponse, staffResponse] = await Promise.all([
+        getTeams(token),
+        getUsers(token, { role: 'collection_staff' })
+      ]);
+      const nextTeams = teamsResponse.teams || [];
+      setTeams(nextTeams);
+      setStaff(staffResponse.users || []);
+      if (!selectedId && nextTeams.length) setSelectedId(nextTeams[0]._id);
+    } catch (requestError) {
+      setError(requestError.message || 'Unable to load teams.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (token) loadTeams();
+  }, [token]);
+
+  useEffect(() => {
+    const team = teams.find(item => item._id === selectedId);
+    if (!team) {
+      setEditing(false);
+      setWorkload(null);
+      setMemberWorkload([]);
+      return;
+    }
+    setForm({
+      name: team.name || '',
+      description: team.description || '',
+      area: team.area || '',
+      isActive: team.isActive !== false
+    });
+    setEditing(true);
+    getTeamWorkload(team._id, token)
+      .then(response => {
+        setWorkload(response.workload);
+        setMemberWorkload(response.memberWorkload || []);
+      })
+      .catch(requestError => setError(requestError.message || 'Unable to load team workload.'));
+  }, [selectedId, teams, token]);
+
+  function resetForm() {
+    setSelectedId('');
+    setEditing(false);
+    setForm({ name: '', description: '', area: '', isActive: true });
+  }
+
+  async function saveTeam(event) {
+    event.preventDefault();
+    setError('');
+    setSuccess('');
+    if (!form.name.trim() || !form.area.trim()) {
+      setError('Team name and operational area are required.');
+      return;
+    }
+    setBusy(true);
+    try {
+      if (editing && selectedId) {
+        const response = await updateTeam(selectedId, form, token);
+        setTeams(current => current.map(team => team._id === selectedId ? response.team : team));
+        setSuccess('Team updated successfully.');
+      } else {
+        const response = await createTeam(form, token);
+        setTeams(current => [response.team, ...current]);
+        setSelectedId(response.team._id);
+        setSuccess('Team created successfully.');
+      }
+    } catch (requestError) {
+      setError(requestError.message || 'Unable to save team.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function changeTeamStatus(team, isActive) {
+    setError('');
+    setSuccess('');
+    setBusy(true);
+    try {
+      const response = await updateTeam(team._id, { isActive }, token);
+      setTeams(current => current.map(item => item._id === team._id ? response.team : item));
+      setForm(current => ({ ...current, isActive }));
+      setSuccess(isActive ? 'Team activated.' : 'Team deactivated.');
+    } catch (requestError) {
+      setError(requestError.message || 'Unable to change team status.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeTeam() {
+    if (!selectedId) return;
+    setError('');
+    setSuccess('');
+    setBusy(true);
+    try {
+      await deleteTeam(selectedId, token);
+      setTeams(current => current.filter(team => team._id !== selectedId));
+      resetForm();
+      setSuccess('Team deleted successfully.');
+    } catch (requestError) {
+      setError(requestError.message || 'Unable to delete team.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addMember() {
+    if (!selectedId || !staffId) return;
+    setError('');
+    setSuccess('');
+    setBusy(true);
+    try {
+      const response = await addTeamMember(selectedId, staffId, token);
+      setTeams(current => current.map(team => team._id === selectedId ? response.team : team));
+      setStaffId('');
+      setSuccess('Team member added successfully.');
+      await loadTeams();
+    } catch (requestError) {
+      setError(requestError.message || 'Unable to add team member.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeMember(memberId) {
+    setError('');
+    setSuccess('');
+    setBusy(true);
+    try {
+      const response = await removeTeamMember(selectedId, memberId, token);
+      setTeams(current => current.map(team => team._id === selectedId ? response.team : team));
+      setSuccess('Team member removed successfully.');
+      await loadTeams();
+    } catch (requestError) {
+      setError(requestError.message || 'Unable to remove team member.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function changeLeader(leaderId) {
+    setError('');
+    setSuccess('');
+    setBusy(true);
+    try {
+      const response = await updateTeamLeader(selectedId, leaderId || null, token);
+      setTeams(current => current.map(team => team._id === selectedId ? response.team : team));
+      setSuccess(leaderId ? 'Team leader updated successfully.' : 'Team leader removed.');
+    } catch (requestError) {
+      setError(requestError.message || 'Unable to update team leader.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const selectedTeam = teams.find(team => team._id === selectedId);
+
+  return (
+    <>
+      <DashTitle title="Team Management" subtitle="Create and manage collection teams." />
+      {loading && <Alert type="info">Loading teams...</Alert>}
+      {error && <Alert type="error" title="Team operation failed">{error}</Alert>}
+      {success && <Alert type="success">{success}</Alert>}
+
+      <div className="grid gap-6 lg:grid-cols-3">
+        <Panel title="Teams" className="lg:col-span-1">
+          <Button size="sm" onClick={resetForm} className="mb-4">Create team</Button>
+          {teams.length ? (
+            <div className="space-y-2">
+              {teams.map(team => (
+                <button
+                  key={team._id}
+                  type="button"
+                  onClick={() => setSelectedId(team._id)}
+                  className={`w-full rounded-lg border p-3 text-left ${selectedId === team._id ? 'border-brand bg-brand-light' : 'border-line bg-surface'}`}
+                >
+                  <p className="font-semibold text-heading">{team.name}</p>
+                  <p className="mt-1 text-xs text-slate-600">{team.area}</p>
+                  <StatusBadge status={team.isActive ? 'Active' : 'Inactive'} />
+                </button>
+              ))}
+            </div>
+          ) : !loading ? <EmptyState title="No teams created" /> : null}
+        </Panel>
+
+        <div className="space-y-6 lg:col-span-2">
+          <Panel title={editing ? 'Edit team' : 'Create team'}>
+            <form onSubmit={saveTeam} className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-sm font-medium">Team name *</label>
+                <input className="input w-full" value={form.name} maxLength={100} onChange={e => setForm(current => ({ ...current, name: e.target.value }))} />
+              </div>
+              <div>
+                <label className="mb-1 block text-sm font-medium">Operational area *</label>
+                <input className="input w-full" value={form.area} maxLength={120} onChange={e => setForm(current => ({ ...current, area: e.target.value }))} />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-sm font-medium">Description</label>
+                <textarea className="input min-h-24 w-full" value={form.description} maxLength={1000} onChange={e => setForm(current => ({ ...current, description: e.target.value }))} />
+              </div>
+              {editing && (
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={form.isActive} onChange={e => changeTeamStatus(selectedTeam, e.target.checked)} />
+                  Team active
+                </label>
+              )}
+              <div className="flex flex-wrap items-end gap-2">
+                <Button type="submit" disabled={busy}>{busy ? 'Saving...' : editing ? 'Save changes' : 'Create team'}</Button>
+                {editing && <Button type="button" variant="ghost" disabled={busy} onClick={removeTeam}>Delete team</Button>}
+              </div>
+            </form>
+          </Panel>
+
+          {selectedTeam && (
+            <>
+              <Panel title="Team members">
+                <div className="mb-4 flex flex-col gap-3 sm:flex-row">
+                  <select className="input sm:max-w-xs" value={staffId} onChange={e => setStaffId(e.target.value)}>
+                    <option value="">Select active staff</option>
+                    {staff.filter(member => member.isActive !== false).map(member => (
+                      <option key={member._id} value={member._id}>{member.name}</option>
+                    ))}
+                  </select>
+                  <Button size="sm" disabled={busy || !staffId} onClick={addMember}>Add member</Button>
+                </div>
+
+                {selectedTeam.members?.length ? (
+                  <div className="space-y-2">
+                    {selectedTeam.members.map(member => (
+                      <div key={member._id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line p-3">
+                        <div>
+                          <p className="font-semibold text-heading">{member.name}</p>
+                          <p className="text-xs text-slate-600">{member.email}{selectedTeam.leader?._id === member._id ? ' — Team leader' : ''}</p>
+                        </div>
+                        <div className="flex gap-2">
+                          <Button size="sm" variant="ghost" disabled={busy} onClick={() => changeLeader(selectedTeam.leader?._id === member._id ? null : member._id)}>
+                            {selectedTeam.leader?._id === member._id ? 'Remove leader' : 'Make leader'}
+                          </Button>
+                          <Button size="sm" variant="ghost" disabled={busy} onClick={() => removeMember(member._id)}>Remove</Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : <EmptyState title="No team members" />}
+              </Panel>
+
+              {workload && (
+                <Panel title="Team workload">
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <StatCard label="Total assigned" value={workload.totalAssigned} />
+                    <StatCard label="Pending" value={workload.pending} tone="amber" />
+                    <StatCard label="In progress" value={workload.inProgress} tone="slate" />
+                    <StatCard label="Verified" value={workload.verified} tone="teal" />
+                  </div>
+                  {memberWorkload.length > 0 && (
+                    <div className="mt-4">
+                      {memberWorkload.map(item => (
+                        <p key={item.staffId} className="text-sm text-slate-600">
+                          Staff {item.staffId}: {item.total} total, {item.inProgress} in progress, {item.verified} verified
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                </Panel>
+              )}
+            </>
+          )}
+        </div>
+      </div>
     </>
   );
 }

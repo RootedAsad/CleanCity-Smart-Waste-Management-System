@@ -241,3 +241,78 @@ export async function getComplaintAnalytics(token) {
 export async function trackComplaint(id) {
   return apiRequest(`/complaints/track/${encodeURIComponent(id)}`);
 }
+
+export async function getTeams(token, params = {}) {
+  const query = new URLSearchParams();
+  if (params.search) query.set('search', params.search);
+  if (params.isActive !== undefined) query.set('isActive', String(params.isActive));
+  query.set('page', String(params.page || 1));
+  query.set('limit', String(params.limit || 100));
+  return apiRequest(`/teams/?${query.toString()}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
+export async function getTeam(id, token) {
+  return apiRequest(`/teams/${encodeURIComponent(id)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
+export async function createTeam(payload, token) {
+  return apiRequest('/teams/', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateTeam(id, payload, token) {
+  return apiRequest(`/teams/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteTeam(id, token) {
+  return apiRequest(`/teams/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
+export async function addTeamMember(id, staffId, token) {
+  return apiRequest(`/teams/${encodeURIComponent(id)}/members`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ staffId }),
+  });
+}
+
+export async function removeTeamMember(id, staffId, token) {
+  return apiRequest(`/teams/${encodeURIComponent(id)}/members/${encodeURIComponent(staffId)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
+export async function updateTeamLeader(id, leaderId, token) {
+  return apiRequest(`/teams/${encodeURIComponent(id)}/leader`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ leaderId }),
+  });
+}
+
+export async function getTeamWorkload(id, token) {
+  return apiRequest(`/teams/${encodeURIComponent(id)}/workload`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
+export async function getMyTeam(token) {
+  return apiRequest('/teams/mine', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}

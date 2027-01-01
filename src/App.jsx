@@ -49,6 +49,7 @@ export default function App() {
           <Route path="users" element={<A.AdminUsers />} />
           <Route path="schedules" element={<A.AdminSchedules />} />
           <Route path="assignment" element={<A.AdminAssignment />} />
+          <Route path="teams" element={<A.AdminTeams />} />
           <Route path="analytics" element={<A.AdminAnalytics />} />
           <Route path="insights" element={<A.AdminInsights />} />
           <Route path="settings" element={<A.AdminSettings />} />
@@ -59,6 +60,7 @@ export default function App() {
         <Route path="staff" element={<DashboardLayout role="staff" />}>
           <Route index element={<S.StaffAssigned />} />
           <Route path="details" element={<S.StaffDetails />} />
+          <Route path="team" element={<S.StaffTeam />} />
           <Route path="history" element={<S.StaffHistory />} />
           <Route path="schedule" element={<S.StaffSchedule />} />
         </Route>

@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const Complaint = require("../models/Complaint");
 const User = require("../models/User");
 const Assignment = require("../models/Assignment");
+const Team = require("../models/Team");
 const fs = require("fs/promises");
 const {
   processAndStoreImage,
@@ -370,9 +371,15 @@ async function assignComplaint(req, res, next) {
       }
     );
 
+    const team = await Team.findOne({
+      members: staff._id,
+      isActive: true
+    }).select("_id");
+
     const assignment = await Assignment.create({
       complaint: complaint._id,
       staff: staff._id,
+      team: team?._id || null,
       assignedBy: req.user._id,
       assignedAt: new Date(),
       status: "pending",
