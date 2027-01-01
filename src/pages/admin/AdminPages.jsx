@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from 'react';
 import { ClipboardList, Users, Truck, CheckCircle2 } from 'lucide-react';
 import { DashTitle } from '../../components/dashboard/DashboardLayout.jsx';
@@ -14,7 +13,8 @@ import {
   getUsers,
   createStaff,
   updateUserStatus,
-  assignComplaint
+  assignComplaint,
+  updateComplaintStatus
 } from '../../services/api.js';
 import SecureComplaintImage from '../../components/ui/SecureComplaintImage.jsx';
 
@@ -562,6 +562,8 @@ export function AdminAssignment() {
   const [staff, setStaff] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [busyId, setBusyId] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -588,63 +590,162 @@ export function AdminAssignment() {
     return () => { active = false; };
   }, [token]);
 
-  async function assign(id, staffId) {
-    if (!staffId) return;
+  async function updateStatus(id, status) {
+    setError('');
+    setSuccess('');
+    setBusyId(id);
 
     try {
-      await assignComplaint(id, staffId, token);
+      const response = await updateComplaintStatus(
+        id,
+        status,
+        `Complaint status updated to ${status} by admin`,
+        token
+      );
 
       setReports((current) =>
         current.map((report) =>
           report._id === id
-            ? { ...report, status: 'assigned', assignedTo: staffId }
+            ? { ...report, ...(response.complaint || {}), status }
             : report
         )
       );
+
+      setSuccess(`Complaint status updated to ${status}.`);
+    } catch (requestError) {
+      setError(requestError.message || 'Unable to update complaint status.');
+    } finally {
+      setBusyId('');
+    }
+  }
+
+  async function assign(id, staffId) {
+    if (!staffId) return;
+
+    setError('');
+    setSuccess('');
+    setBusyId(id);
+
+    try {
+      const response = await assignComplaint(id, staffId, token);
+
+      setReports((current) =>
+        current.map((report) =>
+          report._id === id
+            ? { ...report, ...(response.complaint || {}), status: 'assigned' }
+            : report
+        )
+      );
+
+      setSuccess('Complaint assigned successfully.');
     } catch (requestError) {
       setError(requestError.message || 'Unable to assign complaint.');
+    } finally {
+      setBusyId('');
     }
   }
 
   return (
     <>
-      <DashTitle title="Staff Assignment" />
+      <DashTitle
+        title="Staff Assignment"
+        subtitle="Verify complaints and assign verified complaints to collection staff."
+      />
 
       {loading && <Alert type="info">Loading complaints and staff...</Alert>}
-      {error && <Alert type="error" title="Unable to load assignments">{error}</Alert>}
+
+      {error && (
+        <Alert type="error" title="Operation failed">
+          {error}
+        </Alert>
+      )}
+
+      {success && <Alert type="success">{success}</Alert>}
+
+      {!loading && reports.length > 0 && (
+        <div className="mb-4 rounded-lg border border-line bg-surface p-4 text-sm">
+          <p className="font-semibold text-heading">Assignment workflow</p>
+          <p className="mt-1 text-slate-600">
+            Pending complaints must be verified before they can be assigned.
+            Resolved and rejected complaints cannot be assigned.
+          </p>
+        </div>
+      )}
 
       {reports.length ? (
         <DataTable
           rowKey="_id"
           rows={reports}
           columns={[
-            { key: '_id', header: 'ID' },
+            {
+              key: '_id',
+              header: 'Complaint ID',
+              render: (r) => (
+                <span className="font-medium">{r._id}</span>
+              )
+            },
             {
               key: 'address',
               header: 'Address',
-              render: (r) => r.location?.address || ''
+              render: (r) => r.location?.address || 'Not provided'
             },
             {
               key: 'status',
-              header: 'Status',
+              header: 'Current Status',
               render: (r) => <StatusBadge status={r.status} />
+            },
+            {
+              key: 'verification',
+              header: 'Verify / Reject',
+              render: (r) => (
+                r.status === 'pending' ? (
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      disabled={busyId === r._id}
+                      onClick={() => updateStatus(r._id, 'verified')}
+                    >
+                      {busyId === r._id ? 'Updating...' : 'Verify'}
+                    </Button>
+
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busyId === r._id}
+                      onClick={() => updateStatus(r._id, 'rejected')}
+                    >
+                      Reject
+                    </Button>
+                  </div>
+                ) : (
+                  <span className="text-sm text-slate-500">
+                    {r.status === 'verified' ? 'Verified' : 'Not available'}
+                  </span>
+                )
+              )
             },
             {
               key: 'staff',
               header: 'Assigned to',
               render: (r) => (
                 <select
-                  aria-label={`Assign staff for ${r._id}`}
+                  aria-label={`Assign staff for complaint ${r._id}`}
                   className="input !w-auto !py-1.5"
                   value={r.assignedTo?._id || r.assignedTo || ''}
+                  disabled={r.status !== 'verified' || busyId === r._id}
                   onChange={(e) => assign(r._id, e.target.value)}
                 >
-                  <option value="">Unassigned</option>
-                  {staff.map((s) => (
-                    <option key={s._id} value={s._id}>
-                      {s.name}
-                    </option>
-                  ))}
+                  <option value="">
+                    {r.status === 'verified' ? 'Select staff' : 'Verify first'}
+                  </option>
+
+                  {staff
+                    .filter((member) => member.isActive !== false)
+                    .map((member) => (
+                      <option key={member._id} value={member._id}>
+                        {member.name}
+                      </option>
+                    ))}
                 </select>
               )
             },

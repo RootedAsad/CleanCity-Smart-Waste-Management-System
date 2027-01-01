@@ -158,7 +158,7 @@ async function getComplaintById(req, res, next) {
       });
     }
 
-    // Security fix: only admin, complaint owner, or assigned staff can access.
+    // Only admin, complaint owner, or assigned staff can access.
     const isAdmin = req.user.role === "admin";
 
     const isCitizenOwner =
@@ -285,6 +285,17 @@ async function assignComplaint(req, res, next) {
       return res.status(404).json({
         success: false,
         message: "Complaint not found"
+      });
+    }
+
+    // Assignment is only allowed when the current status
+    // permits the transition to "assigned".
+    const allowedTransitions = ALLOWED_TRANSITIONS[complaint.status] || [];
+
+    if (!allowedTransitions.includes("assigned")) {
+      return res.status(400).json({
+        success: false,
+        message: `Complaint cannot be assigned while its status is "${complaint.status}"`
       });
     }
 
