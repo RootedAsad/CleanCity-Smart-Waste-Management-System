@@ -183,6 +183,12 @@ export function StaffDetails() {
   const [uploadingKind, setUploadingKind] = useState('');
   const sel = mine.find((r) => r.id === id);
 
+  useEffect(() => {
+    if (!id && mine.length > 0) {
+      setId(mine[0].id);
+    }
+  }, [mine, id]);
+
   async function handlePhotoUpload(kind, event) {
     const file = event.target.files?.[0];
     if (!file || !sel) return;
