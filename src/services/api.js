@@ -1,3 +1,4 @@
+
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
 async function apiRequest(endpoint, options = {}) {
@@ -8,10 +9,13 @@ async function apiRequest(endpoint, options = {}) {
       ...options.headers,
     },
   });
+
   const data = await response.json().catch(() => ({}));
+
   if (!response.ok) {
     throw new Error(data.message || data.error || `Request failed (${response.status})`);
   }
+
   return data;
 }
 
@@ -55,15 +59,22 @@ export async function submitComplaint(payload, token) {
 export async function attachComplaintImage(complaintId, file, token) {
   const formData = new FormData();
   formData.append('image', file);
-  const response = await fetch(`${API_BASE_URL}/complaints/${encodeURIComponent(complaintId)}/images`, {
-    method: 'POST',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-    body: formData,
-  });
+
+  const response = await fetch(
+    `${API_BASE_URL}/complaints/${encodeURIComponent(complaintId)}/images`,
+    {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    }
+  );
+
   const data = await response.json().catch(() => ({}));
+
   if (!response.ok) {
     throw new Error(data.message || data.error || `Image upload failed (${response.status})`);
   }
+
   return data;
 }
 
@@ -85,10 +96,13 @@ export async function getComplaintById(id, token) {
 
 export async function getAllComplaints(token, params = {}) {
   const query = new URLSearchParams();
+
   if (params.status) query.set('status', params.status);
   if (params.wasteType) query.set('wasteType', params.wasteType);
+
   query.set('page', String(params.page || 1));
   query.set('limit', String(params.limit || 100));
+
   return apiRequest(`/complaints/all?${query.toString()}`, {
     headers: {
       Authorization: `Bearer ${token}`,
@@ -112,12 +126,25 @@ export async function updateProfile(payload, token) {
 
 export async function getUsers(token, params = {}) {
   const query = new URLSearchParams();
+
   if (params.role) query.set('role', params.role);
   if (params.search) query.set('search', params.search);
+
   query.set('page', String(params.page || 1));
   query.set('limit', String(params.limit || 100));
+
   return apiRequest(`/users/?${query.toString()}`, {
     headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
+export async function createStaff(payload, token) {
+  return apiRequest('/users/staff', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
   });
 }
 
