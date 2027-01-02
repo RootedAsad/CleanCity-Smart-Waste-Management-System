@@ -578,6 +578,7 @@ export function AdminAssignment() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [busyId, setBusyId] = useState('');
+  const [selectedVerificationId, setSelectedVerificationId] = useState('');
   const [rejectingId, setRejectingId] = useState('');
   const [rejectionReason, setRejectionReason] = useState('');
 
@@ -589,7 +590,7 @@ export function AdminAssignment() {
         const [complaintsResponse, staffResponse, teamsResponse] = await Promise.all([
           getAllComplaints(token),
           getUsers(token, { role: 'collection_staff' }),
-          getTeams(token, { isActive: true })
+          getTeams(token)
         ]);
 
         if (active) {
@@ -661,27 +662,27 @@ export function AdminAssignment() {
     } finally {
       setBusyId('');
     }
+  }
 
-    async function assignTeam(id, selectedTeamId) {
-      if (!selectedTeamId) return;
-      setError('');
-      setSuccess('');
-      setBusyId(id);
-      try {
-        const response = await assignComplaintToTeam(id, selectedTeamId, token);
-        setReports((current) =>
-          current.map((report) =>
-            report._id === id
-              ? { ...report, ...(response.complaint || {}), status: 'assigned' }
-              : report
-          )
-        );
-        setSuccess('Complaint assigned to team successfully.');
-      } catch (requestError) {
-        setError(requestError.message || 'Unable to assign complaint to team.');
-      } finally {
-        setBusyId('');
-      }
+  async function assignTeam(id, selectedTeamId) {
+    if (!selectedTeamId) return;
+    setError('');
+    setSuccess('');
+    setBusyId(id);
+    try {
+      const response = await assignComplaintToTeam(id, selectedTeamId, token);
+      setReports((current) =>
+        current.map((report) =>
+          report._id === id
+            ? { ...report, ...(response.complaint || {}), status: 'assigned' }
+            : report
+        )
+      );
+      setSuccess('Complaint assigned to team successfully.');
+    } catch (requestError) {
+      setError(requestError.message || 'Unable to assign complaint to team.');
+    } finally {
+      setBusyId('');
     }
   }
 
@@ -713,6 +714,7 @@ export function AdminAssignment() {
       setSuccess(decision === 'approve'
         ? 'Collection completion approved.'
         : 'Collection completion rejected and reopened.');
+      setSelectedVerificationId('');
       setRejectingId('');
       setRejectionReason('');
     } catch (requestError) {
@@ -721,6 +723,27 @@ export function AdminAssignment() {
       setBusyId('');
     }
   }
+
+  const pendingVerifications = reports.filter(
+    (report) => report.collectionVerification?.status === 'pending'
+  );
+  const selectedVerification = pendingVerifications.find(
+    (report) => report._id === selectedVerificationId
+  );
+  const selectedStaffId = selectedVerification && (
+    selectedVerification.assignedTo
+    || selectedVerification.assignment?.staff
+    || selectedVerification.assignment?.claimedBy
+  );
+  const selectedStaff = staff.find(
+    (member) => member._id === (selectedStaffId?._id || selectedStaffId)
+  );
+  const selectedTeamId = selectedVerification && (
+    selectedVerification.assignedTeam || selectedVerification.assignment?.team
+  );
+  const selectedTeam = teams.find(
+    (team) => team._id === (selectedTeamId?._id || selectedTeamId)
+  );
 
   return (
     <>
@@ -871,74 +894,137 @@ export function AdminAssignment() {
       {!loading && (
         <div className="mt-8">
           <h2 className="mb-4 text-xl font-bold text-heading">Collection Completion Verification</h2>
-          {reports.filter((report) => report.collectionVerification?.status === 'pending').length ? (
-            <div className="grid gap-4">
-              {reports.filter((report) => report.collectionVerification?.status === 'pending').map((report) => (
-                <Panel key={report._id} title={`Complaint ${report._id}`}>
-                  <div className="grid gap-4 lg:grid-cols-2">
-                    <div className="space-y-2 text-sm">
-                      <p><span className="font-semibold">Waste type:</span> {report.wasteType}</p>
-                      <p><span className="font-semibold">Address:</span> {report.location?.address || 'Not provided'}</p>
-                      <p><span className="font-semibold">Resolved at:</span> {report.resolvedAt ? new Date(report.resolvedAt).toLocaleString() : 'Not recorded'}</p>
-                      {report.assignment?.history?.length ? (
-                        <ul className="space-y-1 text-xs text-slate-600">
-                          {report.assignment.history.slice().reverse().map((entry, index) => (
-                            <li key={entry._id || index}>
-                              <span className="font-semibold">{entry.action.replaceAll('_', ' ')}</span>
-                              {entry.note ? ` — ${entry.note}` : ''}
-                            </li>
-                          ))}
-                        </ul>
-                      ) : null}
-                    </div>
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      {(report.collectionPhotos || []).map((photo) => (
-                        <div key={photo._id} className="rounded-lg border border-line p-2">
-                          <p className="mb-2 text-xs font-semibold capitalize">{photo.kind} photo</p>
-                          <SecureCollectionPhoto
-                            complaintId={report._id}
-                            photo={photo}
-                            alt={`${photo.kind} collection evidence`}
-                            className="h-44 w-full rounded-md object-contain"
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                  {rejectingId === report._id ? (
-                    <div className="mt-4 max-w-xl space-y-2">
-                      <label className="block text-sm font-semibold">Completion rejection reason</label>
-                      <textarea
-                        value={rejectionReason}
-                        onChange={(e) => setRejectionReason(e.target.value)}
-                        maxLength={500}
-                        className="input min-h-24 w-full"
-                        placeholder="Explain why collection completion is rejected"
-                      />
-                      <div className="flex gap-2">
-                        <Button size="sm" disabled={busyId === report._id} onClick={() => verifyCompletion(report._id, 'reject')}>
-                          Submit rejection
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => { setRejectingId(''); setRejectionReason(''); }}>
-                          Cancel
-                        </Button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="mt-4 flex flex-wrap gap-2">
-                      <Button size="sm" disabled={busyId === report._id} onClick={() => verifyCompletion(report._id, 'approve')}>
-                        Approve completion
-                      </Button>
-                      <Button size="sm" variant="ghost" disabled={busyId === report._id} onClick={() => setRejectingId(report._id)}>
-                        Reject completion
-                      </Button>
-                    </div>
-                  )}
-                </Panel>
-              ))}
+          {pendingVerifications.length ? (
+            <div className="overflow-x-auto rounded-lg border border-line bg-surface">
+              <table className="w-full min-w-[760px] text-left text-sm">
+                <thead className="bg-slate-50 text-xs uppercase text-slate-600">
+                  <tr>
+                    <th scope="col" className="px-4 py-3">Complaint ID</th>
+                    <th scope="col" className="px-4 py-3">Waste type</th>
+                    <th scope="col" className="px-4 py-3">Address</th>
+                    <th scope="col" className="px-4 py-3">Resolved date</th>
+                    <th scope="col" className="px-4 py-3">Verification status</th>
+                    <th scope="col" className="px-4 py-3">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {pendingVerifications.map((report) => (
+                    <tr
+                      key={report._id}
+                      role="button"
+                      tabIndex={0}
+                      aria-current={selectedVerificationId === report._id ? 'true' : undefined}
+                      onClick={() => setSelectedVerificationId(report._id)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          setSelectedVerificationId(report._id);
+                        }
+                      }}
+                      className={`cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand ${
+                        selectedVerificationId === report._id ? 'bg-brand-light' : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <td className="px-4 py-3 font-medium text-heading">{report._id}</td>
+                      <td className="px-4 py-3">{report.wasteType}</td>
+                      <td className="px-4 py-3">{report.location?.address || 'Not provided'}</td>
+                      <td className="px-4 py-3">
+                        {report.resolvedAt ? new Date(report.resolvedAt).toLocaleString() : 'Not recorded'}
+                      </td>
+                      <td className="px-4 py-3"><StatusBadge status={report.collectionVerification.status} /></td>
+                      <td className="px-4 py-3 font-semibold text-brand">View Details</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           ) : (
             <EmptyState title="No collection completions awaiting verification" />
+          )}
+
+          {selectedVerification ? (
+            <Panel title={`Complaint ${selectedVerification._id}`} className="mt-4">
+              <div className="grid gap-4 lg:grid-cols-2">
+                <div className="space-y-2 text-sm">
+                  <p><span className="font-semibold">Complaint ID:</span> {selectedVerification._id}</p>
+                  <p><span className="font-semibold">Waste type:</span> {selectedVerification.wasteType}</p>
+                  <p><span className="font-semibold">Address:</span> {selectedVerification.location?.address || 'Not provided'}</p>
+                  <p><span className="font-semibold">Description:</span> {selectedVerification.description || 'Not provided'}</p>
+                  <p><span className="font-semibold">Resolved date:</span> {selectedVerification.resolvedAt ? new Date(selectedVerification.resolvedAt).toLocaleString() : 'Not recorded'}</p>
+                  <p>
+                    <span className="font-semibold">Responsible staff:</span>{' '}
+                    {selectedStaff?.name || selectedStaffId?.name || 'Not assigned'}
+                  </p>
+                  {selectedTeamId && (
+                    <p>
+                      <span className="font-semibold">Assigned team:</span>{' '}
+                      {selectedTeam?.name || selectedTeamId?.name || 'Team assignment'}
+                    </p>
+                  )}
+                  {selectedVerification.assignment?.history?.length ? (
+                    <div>
+                      <p className="font-semibold">Assignment history:</p>
+                      <ul className="mt-1 space-y-1 text-xs text-slate-600">
+                        {selectedVerification.assignment.history.slice().reverse().map((entry, index) => (
+                          <li key={entry._id || index}>
+                            <span className="font-semibold">{entry.action.replaceAll('_', ' ')}</span>
+                            {entry.note ? ` — ${entry.note}` : ''}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : (
+                    <p><span className="font-semibold">Assignment history:</span> No assignment history recorded.</p>
+                  )}
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {(selectedVerification.collectionPhotos || []).map((photo) => (
+                    <div key={photo._id} className="rounded-lg border border-line p-2">
+                      <p className="mb-2 text-xs font-semibold capitalize">{photo.kind} photo</p>
+                      <SecureCollectionPhoto
+                        complaintId={selectedVerification._id}
+                        photo={photo}
+                        alt={`${photo.kind} collection evidence`}
+                        className="h-44 w-full rounded-md object-contain"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+              {rejectingId === selectedVerification._id ? (
+                <div className="mt-4 max-w-xl space-y-2">
+                  <label className="block text-sm font-semibold">Completion rejection reason</label>
+                  <textarea
+                    value={rejectionReason}
+                    onChange={(e) => setRejectionReason(e.target.value)}
+                    maxLength={500}
+                    className="input min-h-24 w-full"
+                    placeholder="Explain why collection completion is rejected"
+                  />
+                  <div className="flex gap-2">
+                    <Button size="sm" disabled={busyId === selectedVerification._id} onClick={() => verifyCompletion(selectedVerification._id, 'reject')}>
+                      Submit rejection
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => { setRejectingId(''); setRejectionReason(''); }}>
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <Button size="sm" disabled={busyId === selectedVerification._id} onClick={() => verifyCompletion(selectedVerification._id, 'approve')}>
+                    Approve completion
+                  </Button>
+                  <Button size="sm" variant="ghost" disabled={busyId === selectedVerification._id} onClick={() => setRejectingId(selectedVerification._id)}>
+                    Reject completion
+                  </Button>
+                </div>
+              )}
+            </Panel>
+          ) : (
+            <p className="mt-4 rounded-lg border border-line bg-surface p-4 text-sm text-slate-600">
+              Select a complaint to view completion details.
+            </p>
           )}
         </div>
       )}
