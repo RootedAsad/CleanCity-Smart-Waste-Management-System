@@ -54,6 +54,7 @@ The platform is designed to support:
 - User registration and login
 - Profile management
 - Submit waste complaints
+- Capture complaint coordinates with GPS and detect a readable address
 - Upload complaint images
 - View submitted complaints
 - Track complaint status

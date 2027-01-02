@@ -5,7 +5,8 @@ import Button from '../ui/Button.jsx';
 import { Alert, Spinner } from '../ui/Feedback.jsx';
 import { WASTE_TYPES } from '../../data/demoData.js';
 import { validateReport } from '../../utils/validators.js';
-import { attachComplaintImage, submitComplaint } from '../../services/api.js';
+import { attachComplaintImage, reverseGeocodeLocation, submitComplaint } from '../../services/api.js';
+import { formatNominatimAddress } from '../../utils/location.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 
 const empty = { title: '', type: '', description: '', address: '', longitude: '', latitude: '' };
@@ -20,8 +21,12 @@ export default function ReportWasteForm() {
   const [imageError, setImageError] = useState('');
   const [locationStatus, setLocationStatus] = useState('idle');
   const [locationMessage, setLocationMessage] = useState('');
+  const [addressStatus, setAddressStatus] = useState('idle');
+  const [addressMessage, setAddressMessage] = useState('');
+  const [detectedAddress, setDetectedAddress] = useState('');
   const fileInputRef = useRef(null);
   const locationRequestIdRef = useRef(0);
+  const addressEditVersionRef = useRef(0);
   const { token } = useAuth();
   const set = (k) => (e) => {
     setV((s) => ({ ...s, [k]: e.target.value }));
@@ -29,6 +34,16 @@ export default function ReportWasteForm() {
       locationRequestIdRef.current += 1;
       setLocationStatus('idle');
       setLocationMessage('');
+      setAddressStatus('idle');
+      setAddressMessage('');
+      setDetectedAddress('');
+    } else if (k === 'address') {
+      addressEditVersionRef.current += 1;
+      setDetectedAddress('');
+      if (addressStatus !== 'loading') {
+        setAddressStatus('idle');
+        setAddressMessage('');
+      }
     }
   };
 
@@ -79,7 +94,51 @@ export default function ReportWasteForm() {
     setPreviewUrl(URL.createObjectURL(file));
   }
 
+  async function detectAddress(latitude, longitude, requestId, addressEditVersion) {
+    setAddressStatus('loading');
+    setAddressMessage('');
+    setDetectedAddress('');
+
+    try {
+      const response = await reverseGeocodeLocation(latitude, longitude, token);
+      if (requestId !== locationRequestIdRef.current) return;
+
+      const address = formatNominatimAddress(response.address);
+      if (!address) {
+        setAddressStatus('error');
+        setAddressMessage('No readable address was found for this location. Enter an address manually.');
+        return;
+      }
+
+      setDetectedAddress(address);
+      if (addressEditVersion === addressEditVersionRef.current) {
+        setV((current) => ({ ...current, address }));
+        setErrors((current) => {
+          const remaining = { ...current };
+          delete remaining.address;
+          return remaining;
+        });
+        setAddressMessage('The detected address was added to the address field.');
+      } else {
+        setAddressMessage('An address was detected, but your manual address was kept.');
+      }
+      setAddressStatus('success');
+    } catch (requestError) {
+      if (requestId !== locationRequestIdRef.current) return;
+
+      setAddressStatus('error');
+      setAddressMessage(
+        `${requestError.message || 'The address service is unavailable.'} Enter an address manually.`
+      );
+    }
+  }
+
   function useCurrentLocation() {
+    const addressEditVersion = addressEditVersionRef.current;
+    setAddressStatus('idle');
+    setAddressMessage('');
+    setDetectedAddress('');
+
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setLocationStatus('error');
       setLocationMessage('This browser does not support GPS location. Enter your coordinates manually.');
@@ -105,7 +164,13 @@ export default function ReportWasteForm() {
             return remaining;
           });
           setLocationStatus('success');
-          setLocationMessage('Current location captured. Review the coordinates and enter an address if needed.');
+          setLocationMessage('GPS coordinates captured.');
+          detectAddress(
+            position.coords.latitude,
+            position.coords.longitude,
+            requestId,
+            addressEditVersion
+          );
         },
         (error) => {
           if (requestId !== locationRequestIdRef.current) return;
@@ -155,6 +220,9 @@ export default function ReportWasteForm() {
     locationRequestIdRef.current += 1;
     setLocationStatus('idle');
     setLocationMessage('');
+    setAddressStatus('idle');
+    setAddressMessage('');
+    setDetectedAddress('');
     setStatus('loading');
     try {
       const created = await submitComplaint({
@@ -205,15 +273,34 @@ export default function ReportWasteForm() {
       <div className="space-y-2">
         <Button
           type="button"
-          icon={locationStatus === 'loading' ? undefined : MapPin}
-          disabled={locationStatus === 'loading'}
+          icon={locationStatus === 'loading' || addressStatus === 'loading' ? undefined : MapPin}
+          disabled={locationStatus === 'loading' || addressStatus === 'loading'}
           onClick={useCurrentLocation}
           className="w-full sm:w-auto"
         >
-          {locationStatus === 'loading' ? <Spinner label="Getting current location..." /> : 'Use My Current Location'}
+          {locationStatus === 'loading' ? (
+            <Spinner label="Getting current location..." />
+          ) : addressStatus === 'loading' ? (
+            'Detecting address...'
+          ) : 'Use My Current Location'}
         </Button>
         {locationStatus === 'success' && <Alert type="success">{locationMessage}</Alert>}
         {locationStatus === 'error' && <Alert type="error" title="Unable to get location">{locationMessage}</Alert>}
+        {addressStatus === 'loading' && (
+          <Alert type="info" title="Detecting address">
+            <Spinner label="Looking up the address for these coordinates..." />
+          </Alert>
+        )}
+        {addressStatus === 'success' && (
+          <Alert type="success" title="Address detected">
+            <p>{addressMessage}</p>
+            <p className="mt-1 break-words"><span className="font-semibold">Detected address:</span> {detectedAddress}</p>
+            <p className="mt-1 text-xs">
+              Address data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">OpenStreetMap contributors</a>
+            </p>
+          </Alert>
+        )}
+        {addressStatus === 'error' && <Alert type="error" title="Address detection unavailable">{addressMessage}</Alert>}
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
         <Input label="Longitude" type="number" step="any" required value={v.longitude} onChange={set('longitude')} error={errors.longitude} placeholder="73.0479" hint="Longitude: -180 to 180" />

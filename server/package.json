@@ -7,6 +7,7 @@
     "start": "node server.js",
     "dev": "nodemon server.js",
     "create-admin": "node scripts/createAdmin.js",
+    "test:location": "node scripts/locationReverseGeocodeTest.js",
     "test:phase9": "node scripts/phase9AssignmentTest.js",
     "test:phase8": "node scripts/phase8TeamTest.js",
     "test:phase9-team": "node scripts/phase9TeamAssignmentTest.js"

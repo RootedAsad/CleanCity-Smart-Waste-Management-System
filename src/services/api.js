@@ -56,6 +56,14 @@ export async function submitComplaint(payload, token) {
   });
 }
 
+export async function reverseGeocodeLocation(latitude, longitude, token) {
+  return apiRequest('/location/reverse-geocode', {
+    method: 'POST',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    body: JSON.stringify({ latitude, longitude }),
+  });
+}
+
 export async function attachComplaintImage(complaintId, file, token) {
   const formData = new FormData();
   formData.append('image', file);
