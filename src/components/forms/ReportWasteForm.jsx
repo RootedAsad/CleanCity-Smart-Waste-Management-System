@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ImagePlus, Send, X } from 'lucide-react';
+import { ImagePlus, MapPin, Send, X } from 'lucide-react';
 import { Input, Select, Textarea } from '../ui/Fields.jsx';
 import Button from '../ui/Button.jsx';
 import { Alert, Spinner } from '../ui/Feedback.jsx';
@@ -18,9 +18,19 @@ export default function ReportWasteForm() {
   const [selectedImage, setSelectedImage] = useState(null);
   const [previewUrl, setPreviewUrl] = useState('');
   const [imageError, setImageError] = useState('');
+  const [locationStatus, setLocationStatus] = useState('idle');
+  const [locationMessage, setLocationMessage] = useState('');
   const fileInputRef = useRef(null);
+  const locationRequestIdRef = useRef(0);
   const { token } = useAuth();
-  const set = (k) => (e) => setV((s) => ({ ...s, [k]: e.target.value }));
+  const set = (k) => (e) => {
+    setV((s) => ({ ...s, [k]: e.target.value }));
+    if (k === 'longitude' || k === 'latitude') {
+      locationRequestIdRef.current += 1;
+      setLocationStatus('idle');
+      setLocationMessage('');
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -69,6 +79,62 @@ export default function ReportWasteForm() {
     setPreviewUrl(URL.createObjectURL(file));
   }
 
+  function useCurrentLocation() {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLocationStatus('error');
+      setLocationMessage('This browser does not support GPS location. Enter your coordinates manually.');
+      return;
+    }
+
+    const requestId = ++locationRequestIdRef.current;
+    setLocationStatus('loading');
+    setLocationMessage('');
+
+    try {
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          if (requestId !== locationRequestIdRef.current) return;
+
+          setV((current) => ({
+            ...current,
+            longitude: String(position.coords.longitude),
+            latitude: String(position.coords.latitude),
+          }));
+          setErrors((current) => {
+            const { longitude, latitude, ...remaining } = current;
+            return remaining;
+          });
+          setLocationStatus('success');
+          setLocationMessage('Current location captured. Review the coordinates and enter an address if needed.');
+        },
+        (error) => {
+          if (requestId !== locationRequestIdRef.current) return;
+
+          setLocationStatus('error');
+          if (error.code === 1) {
+            setLocationMessage('Location permission was denied. Allow location access in your browser or enter coordinates manually.');
+          } else if (error.code === 2) {
+            setLocationMessage('Your current location is unavailable. Try again or enter coordinates manually.');
+          } else if (error.code === 3) {
+            setLocationMessage('The location request timed out. Try again or enter coordinates manually.');
+          } else {
+            setLocationMessage('Unable to determine your current location. Enter coordinates manually.');
+          }
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+      );
+    } catch (requestError) {
+      if (requestId === locationRequestIdRef.current) {
+        setLocationStatus('error');
+        setLocationMessage(
+          requestError.message
+            ? `Unable to access your location: ${requestError.message}`
+            : 'Unable to access your location. Enter coordinates manually.'
+        );
+      }
+    }
+  }
+
   async function onSubmit(e) {
     e.preventDefault();
     if (status === 'loading') return;
@@ -86,6 +152,9 @@ export default function ReportWasteForm() {
       return;
     }
 
+    locationRequestIdRef.current += 1;
+    setLocationStatus('idle');
+    setLocationMessage('');
     setStatus('loading');
     try {
       const created = await submitComplaint({
@@ -133,6 +202,19 @@ export default function ReportWasteForm() {
       <Select label="Waste type" required value={v.type} onChange={set('type')} options={WASTE_TYPES} error={errors.type} />
       <Textarea label="Description" required value={v.description} onChange={set('description')} error={errors.description} placeholder="What kind of waste is it and how much?" />
       <Input label="Address or landmark" required value={v.address} onChange={set('address')} error={errors.address} placeholder="Street, area, nearby landmark" />
+      <div className="space-y-2">
+        <Button
+          type="button"
+          icon={locationStatus === 'loading' ? undefined : MapPin}
+          disabled={locationStatus === 'loading'}
+          onClick={useCurrentLocation}
+          className="w-full sm:w-auto"
+        >
+          {locationStatus === 'loading' ? <Spinner label="Getting current location..." /> : 'Use My Current Location'}
+        </Button>
+        {locationStatus === 'success' && <Alert type="success">{locationMessage}</Alert>}
+        {locationStatus === 'error' && <Alert type="error" title="Unable to get location">{locationMessage}</Alert>}
+      </div>
       <div className="grid gap-4 sm:grid-cols-2">
         <Input label="Longitude" type="number" step="any" required value={v.longitude} onChange={set('longitude')} error={errors.longitude} placeholder="73.0479" hint="Longitude: -180 to 180" />
         <Input label="Latitude" type="number" step="any" required value={v.latitude} onChange={set('latitude')} error={errors.latitude} placeholder="31.4504" hint="Latitude: -90 to 90" />
